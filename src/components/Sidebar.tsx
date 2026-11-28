@@ -39,14 +39,17 @@ import {
   Building2,
   Shield,
   ChevronsUpDown,
+  Keyboard,
   Workflow
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
-import { Avatar, Button, Dialog, IconButton, Kbd, Logo, LogoMark, Menu } from "../ui";
+import { AuraModePicker, Avatar, Button, Dialog, IconButton, Kbd, Logo, LogoMark, Menu } from "../ui";
 import type { MenuEntry } from "../ui";
 import { Note, Folder, Workspace, WorkspaceType } from "../types";
 
 import SmartFoldersSection from "../features/smartFolders/SmartFoldersSection";
+import SyncStatusIndicator, { type SyncState } from "./shell/SyncStatus";
+import type { PanelId } from "./shell/lazyPanels";
 import type { SmartFolder } from "../features/smartFolders/store";
 
 interface SidebarProps {
@@ -86,6 +89,11 @@ interface SidebarProps {
   onSignOut?: () => void;
   onMobileClose?: () => void;
   isOnline?: boolean;
+  /** Live sync state from useNoteSync, shown in the footer. */
+  syncState?: SyncState;
+  onOpenShortcuts?: () => void;
+  /** Warm a lazy panel's chunk on hover/focus (settings, palette). */
+  onPrefetch?: (id: PanelId) => void;
   /** Smart folders (features/smartFolders); the section is hidden when not provided. */
   smartFolders?: SmartFolder[];
   onSaveSmartFolder?: (sf: SmartFolder) => void;
@@ -93,9 +101,8 @@ interface SidebarProps {
 }
 
 const AVAILABLE_COLORS = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
-const AVAILABLE_EMOJIS = ["📁", "💼", "🚀", "💡", "📝", "🎯", "🌟", "📚", "🔒", "🛠️"];
 
-export default function Sidebar({
+function Sidebar({
   notes,
   folders,
   tags,
@@ -131,6 +138,9 @@ export default function Sidebar({
   onDeleteNote,
   onSignOut,
   isOnline,
+  syncState,
+  onOpenShortcuts,
+  onPrefetch,
   smartFolders,
   onSaveSmartFolder,
   onDeleteSmartFolder,
@@ -140,6 +150,7 @@ export default function Sidebar({
   const [tagsOpen, setTagsOpen] = useState(true);
   const [linksOpen, setLinksOpen] = useState(true);
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
+  const [isAuraModeOpen, setIsAuraModeOpen] = useState(false);
   const [showUserProfileMenu, setShowUserProfileMenu] = useState(false);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const userProfileRef = useRef<HTMLDivElement>(null);
@@ -164,12 +175,12 @@ export default function Sidebar({
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
   const [editingFolderName, setEditingFolderName] = useState("");
   const [editingFolderColor, setEditingFolderColor] = useState("#3b82f6");
-  const [editingFolderIcon, setEditingFolderIcon] = useState("📁");
+  const [editingFolderIcon, setEditingFolderIcon] = useState("");
 
   const [creatingInParentId, setCreatingInParentId] = useState<string | null | undefined>(null);
   const [newFolderName, setNewFolderName] = useState("");
   const [newFolderColor, setNewFolderColor] = useState("#3b82f6");
-  const [newFolderIcon, setNewFolderIcon] = useState("📁");
+  const [newFolderIcon, setNewFolderIcon] = useState("");
 
   // Context Menu
   const [contextMenuFolderId, setContextMenuFolderId] = useState<string | null>(null);
@@ -196,9 +207,6 @@ export default function Sidebar({
     publishedCount,
     archivedCount,
     trashCount,
-    storageUsed,
-    storageLimit,
-    storagePercentage,
   } = useMemo(() => {
     const actNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
     const total = actNotes.length;
@@ -210,11 +218,6 @@ export default function Sidebar({
     const archived = notes.filter((n) => n.isArchived).length;
     const trash = notes.filter((n) => n.isTrashed).length;
 
-    const usedKb = (notes.reduce((acc, note) => acc + (note.content?.length || 0), 0) / 1024).toFixed(2);
-    const quotaVal = activeWorkspace?.storageQuota || 5 * 1024 * 1024;
-    const limitKb = quotaVal > 10000 ? quotaVal / 1024 : quotaVal * 1024;
-    const pct = limitKb > 0 ? Math.min((parseFloat(usedKb) / limitKb) * 100, 100).toFixed(1) : "0.0";
-
     return {
       activeNotes: actNotes,
       totalNotesCount: total,
@@ -225,11 +228,8 @@ export default function Sidebar({
       publishedCount: published,
       archivedCount: archived,
       trashCount: trash,
-      storageUsed: usedKb,
-      storageLimit: limitKb,
-      storagePercentage: pct,
     };
-  }, [notes, activeWorkspace]);
+  }, [notes]);
 
   const topTags = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -315,7 +315,7 @@ export default function Sidebar({
     setCreatingInParentId(parentId || "root");
     setNewFolderName("");
     setNewFolderColor(AVAILABLE_COLORS[Math.floor(Math.random() * AVAILABLE_COLORS.length)]);
-    setNewFolderIcon("📁");
+    setNewFolderIcon("");
   };
 
   const handleSaveNewFolder = (parentId: string | undefined) => {
@@ -357,7 +357,7 @@ export default function Sidebar({
     setEditingFolderId(folder.id);
     setEditingFolderName(folder.name);
     setEditingFolderColor(folder.color || "#3b82f6");
-    setEditingFolderIcon(folder.icon || "📁");
+    setEditingFolderIcon(folder.icon || "");
   };
 
   const handleSaveRename = (folderId: string) => {
@@ -575,25 +575,6 @@ export default function Sidebar({
         ))}
       </div>
     );
-    const emojis = (current: string, set: (e: string) => void) => (
-      <div className="flex gap-0.5 overflow-x-auto py-0.5" role="group" aria-label="Folder icon">
-        {AVAILABLE_EMOJIS.map((em) => (
-          <button
-            key={em}
-            type="button"
-            aria-label={`Icon ${em}`}
-            aria-pressed={current === em}
-            onClick={() => set(em)}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[13px] hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${
-              current === em ? "bg-accent-soft" : ""
-            }`}
-          >
-            {em}
-          </button>
-        ))}
-      </div>
-    );
-
     return (
       <div className="flex w-full flex-col gap-px">
         {currentLevel.map((folder) => {
@@ -621,10 +602,10 @@ export default function Sidebar({
                 }}
                 className={`group relative flex min-h-10 items-center justify-between rounded-md pr-1 text-[13px] transition-colors md:min-h-8 ${
                   isSelected
-                    ? "bg-active font-medium text-fg"
+                    ? "bg-nav-selected font-medium text-nav-selected-fg"
                     : isTargetedDrag
-                    ? "bg-accent-soft outline-1 outline-dashed outline-accent"
-                    : "text-fg-muted hover:bg-hover hover:text-fg"
+                    ? "bg-nav-active outline-1 outline-dashed outline-accent"
+                    : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
                 }`}
                 style={{ paddingLeft: `${depth * 12 + 2}px` }}
               >
@@ -637,7 +618,7 @@ export default function Sidebar({
                       e.stopPropagation();
                       onUpdateFolderExpanded(folder.id, !isExpanded);
                     }}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-subtle hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-nav-muted hover:bg-nav-hover hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
                   >
                     {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   </button>
@@ -648,7 +629,6 @@ export default function Sidebar({
                 {isEditing ? (
                   <div className="z-20 flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-line bg-raised p-1.5 shadow-soft" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[13px]" aria-hidden>{editingFolderIcon}</span>
                       <input
                         type="text"
                         aria-label="Folder name"
@@ -665,7 +645,6 @@ export default function Sidebar({
                         <X size={12} />
                       </IconButton>
                     </div>
-                    {emojis(editingFolderIcon, setEditingFolderIcon)}
                     {swatches(editingFolderColor, setEditingFolderColor)}
                   </div>
                 ) : (
@@ -675,14 +654,14 @@ export default function Sidebar({
                     aria-current={isSelected ? "page" : undefined}
                     className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-accent md:min-h-8"
                   >
-                    <span className="text-[13px]" aria-hidden>{folder.icon || "📁"}</span>
+                    <FolderIcon size={14} className="shrink-0 text-nav-muted" style={folder.color ? { color: folder.color } : undefined} aria-hidden />
                     <span className="truncate">{folder.name}</span>
                   </button>
                 )}
 
                 {!isEditing && (
                   <div className="flex shrink-0 items-center gap-0.5">
-                    <span className="px-1 text-[11px] tabular-nums text-fg-subtle group-hover:hidden">{folderCount > 0 ? folderCount : ""}</span>
+                    <span className="px-1 text-[11px] tabular-nums text-nav-muted group-hover:hidden">{folderCount > 0 ? folderCount : ""}</span>
                     <button
                       type="button"
                       aria-label={`Folder actions for ${folder.name}`}
@@ -690,7 +669,7 @@ export default function Sidebar({
                         e.stopPropagation();
                         handleFolderContextMenu(e, folder.id);
                       }}
-                      className="flex h-6 w-6 items-center justify-center rounded text-fg-subtle hover:bg-active hover:text-fg focus-visible:outline-2 focus-visible:outline-accent md:hidden md:group-hover:flex"
+                      className="flex h-6 w-6 items-center justify-center rounded text-nav-muted hover:bg-nav-active hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent md:hidden md:group-hover:flex"
                     >
                       <MoreVertical size={13} />
                     </button>
@@ -709,7 +688,6 @@ export default function Sidebar({
             className="my-1 flex flex-col gap-1 rounded-md border border-line bg-raised p-2 shadow-soft"
           >
             <div className="flex items-center gap-1.5">
-              <span className="text-[13px]" aria-hidden>{newFolderIcon}</span>
               <input
                 type="text"
                 aria-label="New folder name"
@@ -727,7 +705,6 @@ export default function Sidebar({
                 <X size={12} />
               </IconButton>
             </div>
-            {emojis(newFolderIcon, setNewFolderIcon)}
             {swatches(newFolderColor, setNewFolderColor)}
           </div>
         )}
@@ -736,20 +713,14 @@ export default function Sidebar({
   };
 
   const collapsed = isSidebarCollapsed;
-  const userName = currentUserEmail ? currentUserEmail.split("@")[0] : "Enterprise Guest";
-  const quotaMb = activeWorkspace?.storageQuota
-    ? activeWorkspace.storageQuota > 10000
-      ? Math.round(activeWorkspace.storageQuota / (1024 * 1024))
-      : activeWorkspace.storageQuota
-    : 5;
-
+  const userName = currentUserEmail ? currentUserEmail.split("@")[0] : "Account";
   const sectionHeader = (label: string, open: boolean, toggle: () => void, action?: React.ReactNode) => (
     <div className="flex items-center justify-between px-2 pb-1 pt-3">
       <button
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className="flex items-center gap-1 rounded text-[11px] font-medium text-fg-subtle outline-none hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+        className="flex items-center gap-1 rounded text-[11px] font-medium text-nav-muted outline-none hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
       >
         <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
         {label}
@@ -762,7 +733,10 @@ export default function Sidebar({
     "group flex min-h-10 w-full items-center rounded-md px-2 text-[13px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent md:min-h-8";
 
   const profileItems: MenuEntry[] = [
-    { id: "settings", label: "Account settings", icon: <Settings size={14} />, onSelect: () => onOpenSettings() },
+    { id: "settings", label: "Settings", icon: <Settings size={14} />, onSelect: () => onOpenSettings() },
+    { id: "aura-mode", label: "Aura mode", icon: <Palette size={14} />, onSelect: () => setIsAuraModeOpen(true) },
+    ...(onOpenShortcuts ? [{ id: "shortcuts", label: "Keyboard shortcuts", shortcut: "?", icon: <Keyboard size={14} />, onSelect: () => onOpenShortcuts() }] : []),
+    "separator",
     { id: "agents", label: "Agent Studio", icon: <Bot size={14} />, onSelect: () => navigate("/org/org-aura-main/agents") },
     { id: "workflows", label: "Workflow Studio", icon: <Workflow size={14} />, onSelect: () => navigate("/org/org-aura-main/workflows") },
     { id: "org", label: "Organization Hub", icon: <Building2 size={14} />, onSelect: () => navigate("/org/org-aura-main") },
@@ -808,7 +782,7 @@ export default function Sidebar({
               .filter((f) => f.id !== deleteConfirmFolderId)
               .map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.icon || "📁"} {f.name}
+                  {f.name}
                 </option>
               ))}
           </select>
@@ -822,20 +796,20 @@ export default function Sidebar({
       id="sidebar-container"
       animate={{ width: collapsed ? 56 : 240 }}
       transition={{ duration: 0.16, ease: "easeOut" }}
-      className="relative flex h-full max-w-full shrink-0 select-none flex-col border-r border-line bg-sidebar pt-[env(safe-area-inset-top)] text-fg-muted"
+      className="relative flex h-full max-w-full shrink-0 select-none flex-col border-r border-nav-line bg-nav pt-[env(safe-area-inset-top)] text-nav-muted"
     >
       {/* Brand + collapse */}
       <div className={`flex h-12 shrink-0 items-center px-2.5 ${collapsed ? "justify-center" : "justify-between"}`}>
         {collapsed ? <LogoMark size={22} /> : <Logo size={22} />}
         {!collapsed && (
-          <IconButton id="sidebar-collapse-btn" label="Collapse sidebar" size="sm" onClick={() => setIsSidebarCollapsed(true)} className="hidden md:inline-flex">
+          <IconButton id="sidebar-collapse-btn" label="Collapse sidebar" size="sm" onClick={() => setIsSidebarCollapsed(true)} className="hidden md:inline-flex !text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
             <ChevronLeft size={15} />
           </IconButton>
         )}
       </div>
       {collapsed && (
         <div className="flex justify-center pb-1">
-          <IconButton id="sidebar-collapse-btn" label="Expand sidebar" size="sm" onClick={() => setIsSidebarCollapsed(false)}>
+          <IconButton id="sidebar-collapse-btn" label="Expand sidebar" size="sm" onClick={() => setIsSidebarCollapsed(false)} className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
             <ChevronRight size={15} />
           </IconButton>
         </div>
@@ -851,7 +825,7 @@ export default function Sidebar({
             aria-expanded={isWorkspaceOpen}
             aria-label={`Workspace: ${activeWorkspace?.name ?? "none"}. Switch workspace`}
             onClick={() => setIsWorkspaceOpen(!isWorkspaceOpen)}
-            className={`flex min-h-10 w-full items-center gap-2 rounded-md border border-line bg-panel p-1.5 text-left outline-none transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${
+            className={`flex min-h-10 w-full items-center gap-2 rounded-md border border-nav-line p-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent ${
               collapsed ? "justify-center" : "justify-between"
             }`}
           >
@@ -859,12 +833,12 @@ export default function Sidebar({
               <Avatar name={activeWorkspace?.name || "Workspace"} size={24} />
               {!collapsed && (
                 <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-[13px] font-medium leading-tight text-fg">{activeWorkspace?.name}</span>
-                  <span className="truncate text-[11px] leading-tight text-fg-subtle">{activeWorkspace?.type}</span>
+                  <span className="truncate text-[13px] font-medium leading-tight text-nav-fg">{activeWorkspace?.name}</span>
+                  <span className="truncate text-[11px] leading-tight text-nav-muted">{activeWorkspace?.type}</span>
                 </span>
               )}
             </span>
-            {!collapsed && <ChevronsUpDown size={13} className="shrink-0 text-fg-subtle" aria-hidden />}
+            {!collapsed && <ChevronsUpDown size={13} className="shrink-0 text-nav-muted" aria-hidden />}
           </button>
 
           {isWorkspaceOpen && (
@@ -895,7 +869,7 @@ export default function Sidebar({
                         }}
                         className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent md:min-h-8"
                       >
-                        <span className="shrink-0" aria-hidden>{w.icon || "🚀"}</span>
+                        <Avatar name={w.name} size={18} />
                         <span className="truncate">{w.name}</span>
                         {isActive && <Check size={13} className="ml-auto shrink-0 text-accent" aria-hidden />}
                       </button>
@@ -943,7 +917,7 @@ export default function Sidebar({
                 onClick={() => {
                   const wsName = prompt("Enter new workspace name:");
                   if (wsName && wsName.trim()) {
-                    onCreateWorkspace(wsName.trim(), "Personal", "💼");
+                    onCreateWorkspace(wsName.trim(), "Personal", "");
                   }
                   setIsWorkspaceOpen(false);
                 }}
@@ -969,7 +943,7 @@ export default function Sidebar({
           </Button>
         )}
         {collapsed ? (
-          <IconButton id="cmd-palette-sidebar-btn" label="Search and commands" onClick={onOpenCommandPalette} className="mx-auto">
+          <IconButton id="cmd-palette-sidebar-btn" label="Search and commands" onClick={onOpenCommandPalette} onMouseEnter={() => onPrefetch?.("palette")} className="mx-auto !text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
             <Search size={15} />
           </IconButton>
         ) : (
@@ -977,7 +951,9 @@ export default function Sidebar({
             id="cmd-palette-sidebar-btn"
             type="button"
             onClick={onOpenCommandPalette}
-            className="flex h-8 w-full items-center justify-between rounded-md border border-line bg-panel px-2.5 text-[13px] text-fg-subtle outline-none transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+            onMouseEnter={() => onPrefetch?.("palette")}
+            onFocus={() => onPrefetch?.("palette")}
+            className="flex h-8 w-full items-center justify-between rounded-md border border-nav-line px-2.5 text-[13px] text-nav-muted outline-none transition-colors hover:bg-nav-hover hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
           >
             <span className="flex items-center gap-2">
               <Search size={13} aria-hidden />
@@ -1011,18 +987,18 @@ export default function Sidebar({
                 onDrop={(e) => handleDropOnNav(e, item.id)}
                 className={`${rowBase} ${collapsed ? "justify-center" : "justify-between"} ${
                   isActive
-                    ? "bg-active font-medium text-fg"
+                    ? "bg-nav-selected font-medium text-nav-selected-fg"
                     : isTargetedDrag
-                    ? "bg-accent-soft outline-1 outline-dashed outline-accent"
-                    : "text-fg-muted hover:bg-hover hover:text-fg"
+                    ? "bg-nav-active outline-1 outline-dashed outline-accent"
+                    : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <item.icon size={15} className={isActive ? "text-accent" : "text-fg-subtle group-hover:text-fg-muted"} aria-hidden />
+                  <item.icon size={15} className={isActive ? "text-nav-selected-fg" : "text-nav-muted group-hover:text-nav-fg"} aria-hidden />
                   {!collapsed && <span>{item.label}</span>}
                 </span>
                 {!collapsed && item.badge !== null && (
-                  <span className="text-[11px] tabular-nums text-fg-subtle">{item.badge}</span>
+                  <span className="text-[11px] tabular-nums text-nav-muted">{item.badge}</span>
                 )}
               </button>
             );
@@ -1031,7 +1007,7 @@ export default function Sidebar({
 
         {/* Folders */}
         {collapsed ? (
-          <div className="mt-3 flex flex-col items-center gap-1 border-t border-line pt-3">
+          <div className="mt-3 flex flex-col items-center gap-1 border-t border-nav-line pt-3">
             {folders.filter((f) => !f.parentId).map((folder) => {
               const isSelected = activeFolder === folder.id && activeTag === null;
               return (
@@ -1042,10 +1018,10 @@ export default function Sidebar({
                   title={folder.name}
                   aria-label={`Folder ${folder.name}`}
                   className={`flex h-10 w-10 items-center justify-center rounded-md text-[14px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                    isSelected ? "bg-active" : "hover:bg-hover"
+                    isSelected ? "bg-nav-selected text-nav-selected-fg" : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
                   }`}
                 >
-                  {folder.icon || "📁"}
+                  <FolderIcon size={15} style={folder.color ? { color: folder.color } : undefined} aria-hidden />
                 </button>
               );
             })}
@@ -1056,13 +1032,13 @@ export default function Sidebar({
               "Folders",
               foldersOpen,
               () => setFoldersOpen(!foldersOpen),
-              <IconButton label="New folder" size="sm" onClick={() => handleTriggerNewFolder(undefined)}>
+              <IconButton label="New folder" size="sm" className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg" onClick={() => handleTriggerNewFolder(undefined)}>
                 <FolderPlus size={13} />
               </IconButton>,
             )}
             {foldersOpen &&
               (folders.length === 0 && creatingInParentId !== "root" ? (
-                <p className="px-2 py-1 text-[12px] text-fg-subtle">No folders yet. Create one to organize notes.</p>
+                <p className="px-2 py-1 text-[12px] text-nav-muted">No folders yet. Create one to organize notes.</p>
               ) : (
                 renderFolderTree(undefined)
               ))}
@@ -1085,7 +1061,7 @@ export default function Sidebar({
         {/* Tags */}
         {collapsed ? (
           tags.length > 0 && (
-            <div className="mt-3 flex flex-col items-center gap-1 border-t border-line pt-3">
+            <div className="mt-3 flex flex-col items-center gap-1 border-t border-nav-line pt-3">
               {tags.map((tag) => {
                 const isSelected = activeTag === tag;
                 return (
@@ -1097,7 +1073,7 @@ export default function Sidebar({
                     aria-label={`Tag ${tag}`}
                     aria-pressed={isSelected}
                     className={`flex h-10 w-10 items-center justify-center rounded-md text-[13px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                      isSelected ? "bg-accent-soft text-accent" : "text-fg-subtle hover:bg-hover hover:text-fg"
+                      isSelected ? "bg-nav-selected text-nav-selected-fg" : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
                     }`}
                   >
                     #
@@ -1122,10 +1098,10 @@ export default function Sidebar({
                         aria-pressed={isSelected}
                         onClick={() => handleSelectTag(tag)}
                         className={`${rowBase} gap-2.5 ${
-                          isSelected ? "bg-accent-soft font-medium text-accent" : "text-fg-muted hover:bg-hover hover:text-fg"
+                          isSelected ? "bg-nav-selected font-medium text-nav-selected-fg" : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
                         }`}
                       >
-                        <Tag size={13} className={isSelected ? "text-accent" : "text-fg-subtle"} aria-hidden />
+                        <Tag size={13} className={isSelected ? "text-nav-selected-fg" : "text-nav-muted"} aria-hidden />
                         <span className="truncate">{tag}</span>
                       </button>
                     );
@@ -1147,8 +1123,8 @@ export default function Sidebar({
                   { to: "/org/org-aura-main/agents", label: "Agent Studio", icon: Bot },
                   { to: "/org/org-aura-main/workflows", label: "Workflows", icon: Workflow },
                 ].map((l) => (
-                  <Link key={l.to} to={l.to} className={`${rowBase} gap-2.5 text-fg-muted hover:bg-hover hover:text-fg`}>
-                    <l.icon size={15} className="text-fg-subtle group-hover:text-fg-muted" aria-hidden />
+                  <Link key={l.to} to={l.to} className={`${rowBase} gap-2.5 text-nav-muted hover:bg-nav-hover hover:text-nav-fg`}>
+                    <l.icon size={15} className="text-nav-muted group-hover:text-nav-fg" aria-hidden />
                     <span>{l.label}</span>
                   </Link>
                 ))}
@@ -1159,33 +1135,10 @@ export default function Sidebar({
       </nav>
 
       {/* Footer */}
-      <div id="sidebar-footer" className="relative mt-auto shrink-0 border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {!collapsed && (
-          <div className="mb-2 flex flex-col gap-1 px-1">
-            <div className="flex items-center justify-between text-[11px] text-fg-subtle">
-              <span className="flex items-center gap-1">
-                <Database size={10} aria-hidden />
-                Storage
-              </span>
-              <span className="tabular-nums">
-                {storageUsed}KB / {quotaMb}MB
-              </span>
-            </div>
-            <div
-              role="progressbar"
-              aria-label="Storage used"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={parseFloat(storagePercentage)}
-              className="h-1 w-full overflow-hidden rounded-full bg-active"
-            >
-              <div
-                className={`h-full rounded-full transition-[width] duration-300 ${
-                  parseFloat(storagePercentage) > 85 ? "bg-danger" : parseFloat(storagePercentage) > 60 ? "bg-warning" : "bg-accent"
-                }`}
-                style={{ width: `${storagePercentage}%` }}
-              />
-            </div>
+      <div id="sidebar-footer" className="relative mt-auto shrink-0 border-t border-nav-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        {syncState && (
+          <div className="mb-1">
+            <SyncStatusIndicator state={syncState} collapsed={collapsed} />
           </div>
         )}
 
@@ -1200,24 +1153,24 @@ export default function Sidebar({
               type="button"
               aria-label={`Account menu for ${userName}`}
               {...props}
-              className={`flex min-h-10 items-center gap-2.5 rounded-md p-1.5 text-left outline-none transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent ${
+              className={`flex min-h-10 items-center gap-2.5 rounded-md p-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent ${
                 collapsed ? "justify-center" : "w-full"
               }`}
             >
               <span className="relative shrink-0">
                 <Avatar name={userName} size={26} />
                 <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-sidebar ${isOnline !== false ? "bg-success" : "bg-danger"}`}
+                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-nav ${isOnline !== false ? "bg-success" : "bg-warning"}`}
                   aria-hidden
                 />
               </span>
               {!collapsed && (
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] font-medium leading-tight text-fg">{userName}</span>
-                  <span className="truncate text-[11px] leading-tight text-fg-subtle">{isOnline !== false ? "Connected" : "Offline"}</span>
+                  <span className="truncate text-[13px] font-medium leading-tight text-nav-fg">{userName}</span>
+                  <span className="truncate text-[11px] leading-tight text-nav-muted">{currentUserEmail}</span>
                 </span>
               )}
-              {!collapsed && <ChevronsUpDown size={13} className="shrink-0 text-fg-subtle" aria-hidden />}
+              {!collapsed && <ChevronsUpDown size={13} className="shrink-0 text-nav-muted" aria-hidden />}
             </button>
           )}
         />
@@ -1286,6 +1239,10 @@ export default function Sidebar({
       )}
 
       {/* Safe deletion dialog */}
+      <Dialog open={isAuraModeOpen} onClose={() => setIsAuraModeOpen(false)} title="Aura mode" description="Recolors the sidebar and accent. Light or dark is set separately in Settings." size="md">
+        <AuraModePicker />
+      </Dialog>
+
       <Dialog
         open={!!deleteConfirmFolderId}
         onClose={() => setDeleteConfirmFolderId(null)}
@@ -1315,3 +1272,6 @@ export default function Sidebar({
     </motion.div>
   );
 }
+
+/** Memoised: WorkspacePage passes stable handlers and deferred notes, so typing in the editor does not re-render navigation. */
+export default React.memo(Sidebar);

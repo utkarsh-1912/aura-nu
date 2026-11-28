@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Bell, Plus, Search, Settings, Trash2, FileText } from "lucide-react";
 import {
   Avatar, Badge, Button, Checkbox, Dialog, EmptyState, Field, IconButton, Input, Kbd, Logo, LogoMark, Menu,
-  Panel, Segmented, Select, Separator, Skeleton, Spinner, Switch, Tabs, Textarea, ToastViewport, Tooltip,
+  Panel, Segmented, Select, Separator, Skeleton, Spinner, Switch, Tabs, Textarea, ToastViewport, Tooltip, AuraModePicker,
 } from "../ui";
 
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
@@ -35,6 +35,20 @@ export default function DesignSystemPage({ theme, onToggleTheme }: { theme: "lig
           <LogoMark size={20} />
           <LogoMark size={32} mono className="text-fg" />
           <Logo size={36} />
+        </Section>
+
+        <Section title="Aura modes">
+          <div className="w-full space-y-3">
+            <AuraModePicker />
+            <div className="flex h-24 overflow-hidden rounded-lg border border-line">
+              <div className="w-48 space-y-1 bg-nav p-2 text-[13px]">
+                <div className="rounded-md px-2 py-1 text-nav-fg">All notes</div>
+                <div className="rounded-md bg-nav-selected px-2 py-1 font-medium text-nav-selected-fg">Pinned</div>
+                <div className="rounded-md px-2 py-1 text-nav-muted hover:bg-nav-hover">Archive</div>
+              </div>
+              <div className="flex-1 bg-surface p-3"><Button variant="primary" size="sm">Primary action</Button></div>
+            </div>
+          </div>
         </Section>
 
         <Section title="Color tokens">

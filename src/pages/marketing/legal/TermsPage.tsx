@@ -1,9 +1,6 @@
 import React from "react";
 import LegalLayout from "./LegalLayout";
-
-interface TermsPageProps {
-  theme: "light" | "dark";
-}
+import { usePageMeta } from "../../../components/marketing/usePageMeta";
 
 const SECTIONS = [
   {
@@ -51,7 +48,8 @@ const SECTIONS = [
   },
 ];
 
-export default function TermsPage(_props: TermsPageProps) {
+export default function TermsPage() {
+  usePageMeta({ title: "Terms of service", description: "The terms that apply when you use Aura.", path: "/terms" });
   return (
     <LegalLayout
       title="Terms of Service"

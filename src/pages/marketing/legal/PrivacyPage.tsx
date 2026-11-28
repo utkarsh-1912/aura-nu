@@ -1,9 +1,6 @@
 import React from "react";
 import LegalLayout from "./LegalLayout";
-
-interface PrivacyPageProps {
-  theme: "light" | "dark";
-}
+import { usePageMeta } from "../../../components/marketing/usePageMeta";
 
 const strong = "font-medium text-fg";
 
@@ -66,7 +63,8 @@ const SECTIONS = [
   },
 ];
 
-export default function PrivacyPage(_props: PrivacyPageProps) {
+export default function PrivacyPage() {
+  usePageMeta({ title: "Privacy policy", description: "How Aura collects, protects and processes your data.", path: "/privacy" });
   return (
     <LegalLayout
       title="Privacy Policy"

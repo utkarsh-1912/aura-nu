@@ -1,319 +1,195 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
-import { onAuthStateChanged, signOut } from "firebase/auth";
-import { auth, isFirebaseConfigured } from "./firebase";
-import { setSentryUser, clearSentryUser } from "./sentry";
-import LandingPage from "./pages/LandingPage";
-import AuthPage from "./pages/AuthPage";
-import OnboardingPage from "./pages/OnboardingPage";
-import WorkspacePage from "./pages/WorkspacePage";
-import OrgHubPage from "./pages/OrgHubPage";
-import AdminConsolePage from "./pages/AdminConsolePage";
-import AgentStudioPage from "./pages/AgentStudioPage";
-import WorkflowStudioPage from "./pages/WorkflowStudioPage";
-import DesignSystemPage from "./pages/DesignSystemPage";
-import PrivacyPage from "./pages/PrivacyPage";
-import TermsPage from "./pages/TermsPage";
-import NetworkStatusPage from "./pages/NetworkStatusPage";
 import PwaShell from "./features/pwa/PwaShell";
 import { captureLaunchIntent } from "./features/pwa/launch";
-import { clearUserCaches } from "./mobile";
+import { AuthProvider, useAuth } from "./features/auth/AuthProvider";
+import Guard, { useWorkspaceHome } from "./features/auth/Guard";
+import FullScreenLoader from "./features/auth/FullScreenLoader";
+import {
+  loadAdminConsolePage,
+  loadAgentStudioPage,
+  loadAuthPage,
+  loadDesignSystemPage,
+  loadOnboardingPage,
+  loadOrgHubPage,
+  loadWorkflowStudioPage,
+  loadWorkspacePage,
+} from "./features/auth/prefetch";
 
 captureLaunchIntent();
 
-function AppContent() {
-  const navigate = useNavigate();
-  const [user, setUser] = useState<{ email: string; displayName?: string } | null>(null);
-  const [theme, setTheme] = useState<"light" | "dark" | "system">("system");
-  const [loading, setLoading] = useState(true);
+// Every route page is its own chunk. Public pages never pull in Firebase or the workspace.
+const AuthPage = lazy(loadAuthPage);
+const OnboardingPage = lazy(loadOnboardingPage);
+const WorkspacePage = lazy(loadWorkspacePage);
+const OrgHubPage = lazy(loadOrgHubPage);
+const AdminConsolePage = lazy(loadAdminConsolePage);
+const AgentStudioPage = lazy(loadAgentStudioPage);
+const WorkflowStudioPage = lazy(loadWorkflowStudioPage);
+const DesignSystemPage = lazy(loadDesignSystemPage);
 
-  // Account switch: drop cached authenticated API responses from the service worker.
-  const prevEmail = React.useRef<string | null>(null);
+type MarketingProps = { theme: "light" | "dark"; onSetTheme: (t: "light" | "dark" | "system") => void };
+
+// Marketing owns every public page. Resolved through a glob so the app still builds while that
+// module is being written; once it exists this is an ordinary lazy chunk.
+const marketingModules = import.meta.glob<{ default: React.ComponentType<MarketingProps> }>("./pages/marketing/MarketingRouter.tsx");
+const loadMarketing = marketingModules["./pages/marketing/MarketingRouter.tsx"];
+const MarketingRouter = loadMarketing ? lazy(loadMarketing) : MarketingUnavailable;
+
+function MarketingUnavailable(_props: MarketingProps) {
+  return <Navigate to="/login" replace />;
+}
+
+type ThemePref = "light" | "dark" | "system";
+
+function readThemePref(): ThemePref {
+  try {
+    const saved = localStorage.getItem("theme");
+    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+  } catch {
+    /* storage unavailable */
+  }
+  return "system";
+}
+
+function useThemeController() {
+  const [theme, setThemeState] = useState<ThemePref>(readThemePref);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
+
   useEffect(() => {
-    const cur = user?.email ?? null;
-    if (prevEmail.current && cur !== prevEmail.current) clearUserCaches();
-    prevEmail.current = cur;
-  }, [user?.email]);
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const onChange = () => setSystemDark(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
-  const activeTheme = useMemo<"light" | "dark">(() => {
-    if (theme === "system") {
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      return prefersDark ? "dark" : "light";
-    }
-    return theme;
-  }, [theme]);
+  const activeTheme: "light" | "dark" = theme === "system" ? (systemDark ? "dark" : "light") : theme;
 
-  // Sync theme setting with localStorage
   useEffect(() => {
-    const savedTheme = localStorage.getItem("theme");
-    if (savedTheme === "light" || savedTheme === "dark" || savedTheme === "system") {
-      setTheme(savedTheme);
+    document.documentElement.classList.toggle("dark", activeTheme === "dark");
+  }, [activeTheme]);
+
+  const setTheme = useCallback((t: ThemePref) => {
+    setThemeState(t);
+    try {
+      localStorage.setItem("theme", t);
+    } catch {
+      /* storage unavailable */
     }
   }, []);
 
-  // Update theme setting state and persist to localStorage
-  const handleSetTheme = (newTheme: "light" | "dark" | "system") => {
-    setTheme(newTheme);
-    localStorage.setItem("theme", newTheme);
-  };
+  return { theme, activeTheme, setTheme };
+}
 
-  useEffect(() => {
-    const root = window.document.documentElement;
-    if (activeTheme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
-  }, [activeTheme]);
+function HomeRedirect() {
+  return <Navigate to={useWorkspaceHome()} replace />;
+}
 
-  useEffect(() => {
-    if (theme !== "system") return;
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    const handleChange = () => {
-      const root = window.document.documentElement;
-      if (mediaQuery.matches) {
-        root.classList.add("dark");
-      } else {
-        root.classList.remove("dark");
-      }
-    };
-    mediaQuery.addEventListener("change", handleChange);
-    return () => mediaQuery.removeEventListener("change", handleChange);
-  }, [theme]);
+function AppRoutes() {
+  const navigate = useNavigate();
+  const { user, signOut } = useAuth();
+  const { theme, activeTheme, setTheme } = useThemeController();
+  const email = user?.email ?? "";
+  const orgId = "org-aura-main";
 
-  // Firebase Auth State Observer & Persistent Mock Auth Initialization
-  useEffect(() => {
-    if (isFirebaseConfigured && auth) {
-      const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-        if (firebaseUser && firebaseUser.email) {
-          const u = {
-            email: firebaseUser.email,
-            displayName: firebaseUser.displayName || undefined,
-          };
-          setUser(u);
-          setSentryUser(firebaseUser.email);
-          const path = window.location.pathname;
-          if (path === "/" || path === "/login" || path === "/register") {
-            navigate("/w/ws-aura-core/dashboard");
+  const handleSignOut = useCallback(async () => {
+    await signOut();
+    navigate("/", { replace: true });
+  }, [signOut, navigate]);
+
+  const authPage = (flow: "login" | "register" | "forgot" | "verify") => (
+    <Guard>
+      <AuthPage theme={activeTheme} initialFlow={flow} onBackToLanding={() => navigate("/")} />
+    </Guard>
+  );
+
+  const appRoutes = (
+      <>
+        <Route path="/login" element={authPage("login")} />
+        <Route path="/register" element={authPage("register")} />
+        <Route path="/forgot-password" element={authPage("forgot")} />
+        <Route path="/verify-email" element={authPage("verify")} />
+        <Route
+          path="/onboarding"
+          element={
+            <Guard>
+              <OnboardingPage theme={activeTheme} onComplete={(to) => navigate(to, { replace: true })} />
+            </Guard>
           }
-        } else {
-          // Local-only demo/guest session (no Firebase account): keep it across reloads.
-          let guest: { email: string; displayName?: string } | null = null;
-          try {
-            const saved = localStorage.getItem("aura-user");
-            if (saved) guest = JSON.parse(saved);
-          } catch {}
-          if (guest?.email) {
-            setUser(guest);
-          } else {
-            setUser(null);
-            const path = window.location.pathname;
-            if (path.startsWith("/w/") || path === "/onboarding") {
-              navigate("/");
+        />
+        <Route path="/app" element={<Guard><HomeRedirect /></Guard>} />
+        <Route path="/w" element={<Guard><HomeRedirect /></Guard>} />
+        <Route
+          path="/w/:wsId/*"
+          element={
+            <Guard>
+              <WorkspacePage userEmail={email} theme={theme} setTheme={setTheme} activeTheme={activeTheme} onSignOut={handleSignOut} />
+            </Guard>
+          }
+        />
+        <Route path="/org" element={<Guard><Navigate to={`/org/${orgId}`} replace /></Guard>} />
+        <Route
+          path="/org/:orgId"
+          element={
+            <Guard>
+              <OrgHubPage
+                theme={activeTheme}
+                orgId={orgId}
+                userEmail={email}
+                onNavigateToAdmin={() => navigate(`/org/${orgId}/admin`)}
+                onNavigateToWorkspace={(wsId) => navigate(`/w/${wsId}/dashboard`)}
+              />
+            </Guard>
+          }
+        />
+        <Route
+          path="/org/:orgId/admin"
+          element={
+            <Guard>
+              <AdminConsolePage theme={activeTheme} orgId={orgId} userEmail={email} onNavigateBack={() => navigate(`/org/${orgId}`)} />
+            </Guard>
+          }
+        />
+        <Route path="/org/:orgId/agents" element={<Guard><AgentStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
+        <Route path="/org/:orgId/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
+        {import.meta.env.DEV && (
+          <Route
+            path="/design"
+            element={
+              <Guard>
+                <DesignSystemPage theme={activeTheme} onToggleTheme={() => setTheme(activeTheme === "dark" ? "light" : "dark")} />
+              </Guard>
             }
-          }
-        }
-        setLoading(false);
-      });
-      return () => unsubscribe();
-    } else {
-      // In simulated auth mode, read from localStorage to support persist-on-refresh
-      const savedUser = localStorage.getItem("aura-user");
-      if (savedUser) {
-        try {
-          setUser(JSON.parse(savedUser));
-        } catch (e) {
-          console.error("Failed to parse saved user", e);
-        }
-      }
-      setLoading(false);
-    }
-  }, [navigate]);
-
-  const handleAuthSuccess = (email: string, isNewUser: boolean) => {
-    const newUser = { email };
-    setUser(newUser);
-    if (!isFirebaseConfigured || !auth) {
-      localStorage.setItem("aura-user", JSON.stringify(newUser));
-    }
-    if (isNewUser) {
-      navigate("/onboarding");
-    } else {
-      navigate("/w/ws-aura-core/dashboard");
-    }
-  };
-
-  const handleSignOut = async () => {
-    if (isFirebaseConfigured && auth) {
-      try {
-        await signOut(auth);
-      } catch (err) {
-        console.error("Firebase SignOut error:", err);
-      }
-    }
-    setUser(null);
-    clearUserCaches();
-    clearSentryUser();
-    localStorage.removeItem("aura-user");
-    navigate("/");
-  };
-
-  const handleOnboardingComplete = (data: {
-    workspaceName: string;
-    theme: "light" | "dark";
-    invitedEmails: string[];
-    importedNotesCount: number;
-  }) => {
-    if (data.theme) {
-      handleSetTheme(data.theme);
-    }
-    navigate("/w/ws-aura-core/dashboard");
-  };
-
-  if (loading) {
-    const isDark = activeTheme === "dark";
-    return (
-      <div className="w-screen h-screen flex flex-col items-center justify-center font-sans bg-bg-primary text-text-primary">
-        <div className="w-10 h-10 rounded-full border-2 border-t-blue-500 animate-spin mb-4 border-border-primary"></div>
-        <span className="text-[10px] font-mono tracking-widest uppercase animate-pulse text-text-secondary">
-          Aura Initializing...
-        </span>
-      </div>
-    );
-  }
+          />
+        )}
+      </>
+  );
 
   return (
-    <>
-    <PwaShell />
-    <Routes>
-      <Route
-        path="/"
-        element={
-          <LandingPage
-            theme={activeTheme}
-            onSetTheme={handleSetTheme}
-            onNavigateToAuth={(flow) => navigate(`/${flow}`)}
-            onEnterDemo={() => {
-              const demoUser = { email: "sandbox@aura.io", displayName: "Sandbox User" };
-              setUser(demoUser);
-              localStorage.setItem("aura-user", JSON.stringify(demoUser));
-              navigate("/w/ws-aura-core/dashboard");
-            }}
-          />
-        }
-      />
-      <Route
-        path="/login"
-        element={
-          <AuthPage
-            theme={activeTheme}
-            initialFlow="login"
-            onBackToLanding={() => navigate("/")}
-            onAuthSuccess={handleAuthSuccess}
-          />
-        }
-      />
-      <Route
-        path="/register"
-        element={
-          <AuthPage
-            theme={activeTheme}
-            initialFlow="register"
-            onBackToLanding={() => navigate("/")}
-            onAuthSuccess={handleAuthSuccess}
-          />
-        }
-      />
-      <Route
-        path="/onboarding"
-        element={
-          <OnboardingPage
-            theme={activeTheme}
-            onSetTheme={handleSetTheme}
-            onOnboardingComplete={handleOnboardingComplete}
-          />
-        }
-      />
-      <Route
-        path="/w/:wsId/*"
-        element={
-          <WorkspacePage
-            userEmail={user?.email || "sandbox@aura.io"}
-            theme={theme}
-            setTheme={handleSetTheme}
-            activeTheme={activeTheme}
-            onSignOut={handleSignOut}
-          />
-        }
-      />
-      {/* Org Hub & Admin Console routes */}
-      <Route
-        path="/org/:orgId"
-        element={
-          <OrgHubPage
-            theme={activeTheme}
-            orgId="org-aura-main"
-            userEmail={user?.email || "sandbox@aura.io"}
-            onNavigateToAdmin={() => navigate("/org/org-aura-main/admin")}
-            onNavigateToWorkspace={(wsId) => navigate(`/w/${wsId}/dashboard`)}
-          />
-        }
-      />
-      <Route
-        path="/org/:orgId/admin"
-        element={
-          <AdminConsolePage
-            theme={activeTheme}
-            orgId="org-aura-main"
-            userEmail={user?.email || "sandbox@aura.io"}
-            onNavigateBack={() => navigate("/org/org-aura-main")}
-          />
-        }
-      />
-      <Route
-        path="/org/:orgId/agents"
-        element={
-          <AgentStudioPage
-            userEmail={user?.email || "sandbox@aura.io"}
-            activeTheme={activeTheme}
-          />
-        }
-      />
-      <Route
-        path="/org/:orgId/workflows"
-        element={
-          <WorkflowStudioPage
-            userEmail={user?.email || "sandbox@aura.io"}
-            activeTheme={activeTheme}
-          />
-        }
-      />
-      <Route
-        path="/design"
-        element={<DesignSystemPage theme={activeTheme} onToggleTheme={() => handleSetTheme(activeTheme === "dark" ? "light" : "dark")} />}
-      />
-      <Route
-        path="/privacy"
-        element={<PrivacyPage theme={activeTheme} />}
-      />
-      <Route
-        path="/terms"
-        element={<TermsPage theme={activeTheme} />}
-      />
-      <Route
-        path="/network-status"
-        element={<NetworkStatusPage theme={theme} />}
-      />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
-    </>
+    <Suspense fallback={<FullScreenLoader />}>
+      <Routes>
+        {appRoutes}
+        <Route
+          path="/*"
+          element={
+            <Suspense fallback={<div className="min-h-screen bg-surface" />}>
+              <MarketingRouter theme={activeTheme} onSetTheme={setTheme} />
+            </Suspense>
+          }
+        />
+      </Routes>
+    </Suspense>
   );
 }
 
 export default function App() {
   return (
     <BrowserRouter>
-      <AppContent />
+      <AuthProvider>
+        <PwaShell />
+        <AppRoutes />
+      </AuthProvider>
     </BrowserRouter>
   );
 }

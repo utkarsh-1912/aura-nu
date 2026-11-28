@@ -32,7 +32,7 @@ export default function SmartFoldersSection({ smartFolders, notes, folders, acti
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex cursor-pointer items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-fg-subtle hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex cursor-pointer items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-nav-muted hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
         >
           <Chevron size={12} aria-hidden /> Smart folders
         </button>
@@ -42,23 +42,23 @@ export default function SmartFoldersSection({ smartFolders, notes, folders, acti
       </div>
       {open && (
         smartFolders.length === 0 ? (
-          <p className="px-2 py-1 text-[12px] text-fg-subtle">Save a rule (tags, dates, tasks...) as a live folder.</p>
+          <p className="px-2 py-1 text-[12px] text-nav-muted">Save a rule (tags, dates, tasks...) as a live folder.</p>
         ) : (
           <div className="flex flex-col gap-px">
             {smartFolders.map((f) => {
               const id = SMART_PREFIX + f.id;
               const on = activeFolder === id;
               return (
-                <div key={f.id} className={cn("group flex h-8 items-center rounded-md pr-1 max-md:h-10", on ? "bg-accent-soft" : "hover:bg-hover")}>
+                <div key={f.id} className={cn("group flex h-8 items-center rounded-md pr-1 max-md:h-10", on ? "bg-nav-selected" : "hover:bg-nav-hover")}>
                   <button
                     type="button"
                     aria-current={on ? "page" : undefined}
                     onClick={() => onSelect(id)}
-                    className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-accent", on ? "font-medium text-accent" : "text-fg-muted group-hover:text-fg")}
+                    className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-accent", on ? "font-medium text-nav-selected-fg" : "text-nav-muted group-hover:text-nav-fg")}
                   >
-                    <Sparkles size={13} aria-hidden className={on ? "text-accent" : "text-fg-subtle"} />
+                    <Sparkles size={13} aria-hidden className={on ? "text-nav-selected-fg" : "text-nav-muted"} />
                     <span className="truncate">{f.name}</span>
-                    <span className="ml-auto text-[11px] tabular-nums text-fg-subtle">{counts.get(f.id) ?? 0}</span>
+                    <span className="ml-auto text-[11px] tabular-nums text-nav-muted">{counts.get(f.id) ?? 0}</span>
                   </button>
                   <IconButton label={`Edit ${f.name}`} size="sm" className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100" onClick={() => { setEditing(f); setDialogOpen(true); }}>
                     <Pencil size={12} />

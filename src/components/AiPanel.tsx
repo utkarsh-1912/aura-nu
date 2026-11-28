@@ -2,10 +2,11 @@ import { apiFetch } from "../lib/apiClient";
 import React, { useState, useRef, useEffect } from "react";
 import {
   Sparkles, RefreshCw, ListTodo, FileText, Languages, Tags, FolderPlus, Send, MessageSquare, HelpCircle,
-  Copy, ChevronRight, BookOpen, ArrowRight, Mic, MicOff, Bot, Play, ExternalLink,
+  Copy, ChevronRight, BookOpen, ArrowRight, Mic, MicOff, Bot, Play, ExternalLink, FolderTree, CheckSquare, ShieldAlert,
 } from "lucide-react";
-import { Button, IconButton, Input, Textarea, Select, Tabs, Badge, Kbd, EmptyState, cn } from "../ui";
-import { SectionLabel, ErrorBanner, LoadingLines, MessageRow, RowAction, RunStatusBadge, RunTimeline } from "./ai/parts";
+import { Alert, Button, IconButton, Input, Textarea, Select, Tabs, Badge, Kbd, EmptyState, cn } from "../ui";
+import { SectionLabel, LoadingLines, MessageRow, RowAction, RunStatusBadge, RunTimeline } from "./ai/parts";
+import { classifyAiFailure, describePolicy, invalidateAiUsage, useAiUsage, formatReset, type AiFailure } from "./ai/usage";
 import {
   Note,
   Folder,
@@ -43,69 +44,6 @@ interface AiPanelProps {
   onNavigateToAgentStudio?: () => void;
 }
 
-const OFFLINE_SPANISH_DICT: Record<string, string> = {
-  "Aura Enterprise Launch Plan": "Plan de Lanzamiento de Aura Enterprise",
-  "This note outlines the critical tasks and timeline for launching the premium enterprise productivity package.": "Esta nota describe las tareas críticas y el cronograma para lanzar el paquete de productividad empresarial premium.",
-  "Key Pillars:": "Pilares Clave:",
-  "Design Execution": "Ejecución del Diseño",
-  "High contrast visual hierarchy, fluid animations, and dark/light modes.": "Jerarquía visual de alto contraste, animaciones fluidas y modos oscuro/claro.",
-  "AI Layer": "Capa de IA",
-  "Instant contextual shortcuts (Action Items, Summarization, Translations).": "Accesos directos contextuales instantáneos (Elementos de acción, Resumen, Traducciones).",
-  "Scalability": "Escalabilidad",
-  "High performance UI with multi-view toggles and responsive grid analytics.": "Interfaz de usuario de alto rendimiento con alternancias de vistas múltiples y análisis de cuadrícula responsivo.",
-  "Welcome to Aura Next": "Bienvenido a Aura Next",
-  "Aura Next is a luxurious, minimalist, enterprise-grade note-taking workspace designed for professionals who appreciate simplicity, design, and intelligent assistance.": "Aura Next es un espacio de trabajo de toma de notas lujoso, minimalista y de nivel empresarial diseñado para profesionales que aprecian la simplicidad, el diseño y la asistencia inteligente.",
-  "Core Features:": "Características Principales:",
-  "Clean Layout": "Diseño Limpio",
-  "Sidebars, real-time searchable list, and beautiful editor area.": "Barras laterales, lista de búsqueda en tiempo real y hermosa área de edición.",
-  "Keyboard Shortcuts": "Atajos de Teclado",
-  "Work faster with native commands.": "Trabaje más rápido con comandos nativos.",
-  "Aesthetic Pairings": "Emparejamientos Estéticos",
-  "Styled with the Inter & JetBrains Mono font faces, frosted glass layers, and micro-animations.": "Diseñado con las fuentes Inter y JetBrains Mono, capas de vidrio esmerilado y microanimaciones.",
-  "Embedded Table Component": "Componente de Tabla Incrustado",
-  "Insert and edit rich tabular data within notes.": "Inserte y edite datos tabulares enriquecidos dentro de las notas.",
-  "Interactive AI Assistant": "Asistente de IA Interactivo",
-  "Summarize, translate, rewrite, extract action items, and chat directly in context.": "Resuma, traduzca, reescriba, extraiga elementos de acción y chatee directamente en contexto.",
-  "Aura is offline-first and automatically synchronized with the server.": "Aura es offline-first y se sincroniza automáticamente con el servidor."
-};
-
-const OFFLINE_FRENCH_DICT: Record<string, string> = {
-  "Aura Enterprise Launch Plan": "Plan de Lancement de Aura Enterprise",
-  "This note outlines the critical tasks and timeline for launching the premium enterprise productivity package.": "Cette note décrit les tâches critiques et le calendrier de lancement du package de productivité d'entreprise premium.",
-  "Key Pillars:": "Piliers Clés:",
-  "Design Execution": "Exécution de la Conception",
-  "High contrast visual hierarchy, fluid animations, and dark/light modes.": "Hiérarchie visuelle à fort contraste, animations fluides et modes sombre/clair.",
-  "AI Layer": "Couche IA",
-  "Instant contextual shortcuts (Action Items, Summarization, Translations).": "Raccourcis contextuels instantanés (actions, résumé, traductions).",
-  "Scalability": "Évolutivité",
-  "High performance UI with multi-view toggles and responsive grid analytics.": "Interface utilisateur haute performance avec bascules multi-vues et analyses de grille réactives.",
-  "Welcome to Aura Next": "Bienvenue sur Aura Next",
-  "Aura Next is a luxurious, minimalist, enterprise-grade note-taking workspace designed for professionals who appreciate simplicity, design, and intelligent assistance.": "Aura Next est un espace de travail de prise de notes luxueux, minimaliste et de qualité professionnelle conçu pour les professionnels qui apprécient la simplicité, le design et l'assistance intelligente.",
-  "Core Features:": "Fonctionnalités Principales:",
-  "Clean Layout": "Mise en page épurée",
-  "Sidebars, real-time searchable list, and beautiful editor area.": "Barres latérales, liste consultable en temps réel et zone d'édition magnifique.",
-  "Keyboard Shortcuts": "Raccourcis Clavier",
-  "Work faster with native commands.": "Travaillez plus vite avec les commandes natives.",
-  "Aesthetic Pairings": "Associations Esthétiques",
-  "Styled with the Inter & JetBrains Mono font faces, frosted glass layers, and micro-animations.": "Stylisé avec les polices de caractères Inter et JetBrains Mono, des couches de verre dépoli et des micro-animations.",
-  "Embedded Table Component": "Composant Table Intégré",
-  "Insert and edit rich tabular data within notes.": "Insérer et modifier des données tabulaires riches dans les notes.",
-  "Interactive AI Assistant": "Assistant IA Interactif",
-  "Summarize, translate, rewrite, extract action items, and chat directly in context.": "Résumez, traduisez, réécrivez, extrayez des actions et discutez directement en contexte.",
-  "Aura is offline-first and automatically synchronized with the server.": "Aura est d'abord hors ligne et automatiquement synchronisé avec le serveur."
-};
-
-function performOfflineTranslation(text: string, lang: string): string {
-  const dictionary = lang.toLowerCase() === "spanish" ? OFFLINE_SPANISH_DICT : OFFLINE_FRENCH_DICT;
-  let translated = text;
-  Object.entries(dictionary).forEach(([key, value]) => {
-    const escapedKey = key.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-    const regex = new RegExp(escapedKey, "gi");
-    translated = translated.replace(regex, value);
-  });
-  return translated;
-}
-
 async function translateTextBrowser(text: string, sourceLang = "en", targetLang = "es"): Promise<string | null> {
   try {
     if (typeof (window as any).translation !== "undefined" && typeof (window as any).translation.createTranslator === "function") {
@@ -129,87 +67,36 @@ async function translateTextBrowser(text: string, sourceLang = "en", targetLang 
   return null;
 }
 
-// Local Backup Intelligence Suggestion Engine
-function getFallbackAiResponse(action: string, content: string, language?: string, userQuery?: string): string {
-  const cleanContent = content || "";
-  const lines = cleanContent.split("\n").map(l => l.trim()).filter(Boolean);
-  const title = lines[0]?.replace(/[#*_\-\[\]]/g, "").trim() || "Untitled Document";
-
-  switch (action) {
-    case "summarize":
-      return `### 📝 Executive Summary\n\nThis document outlines the core aspects and details of **${title}**. Below is a summary of the key highlights and structural points.\n\n### 💡 Key Takeaways\n- **Core Objective**: Establishes a clear baseline and layout workflow for the project.\n- **Refined Prose**: Consolidates essential facts and documentation guidelines into a single reference pane.\n- **Actionable Steps**: Identifies secondary steps, tracking requirements, and validation checks.\n\n### ⚡ TL;DR\nAn elegant reference layout detailing the implementation status, goals, and milestones for ${title}.`;
-
-    case "rewrite":
-      return `# ${title}\n\n**Prepared for**: Enterprise Stakeholders  \n**Status**: Review Draft  \n\n## 1. Executive Overview\nThis official brief details the refined prose and design structure of the document. The objective is to standardize our team's operational directives and improve performance metrics.\n\n## 2. Operational Directives\n${lines.slice(1, 6).map(l => `- ${l.replace(/^[-*+]\s*/, "")}`).join("\n") || "- No additional directives specified."}\n\n## 3. Recommendations & Next Steps\nIt is recommended that all departments align on these specifications and integrate the proposed enhancements immediately.`;
-
-    case "improve":
-      return `# ${title}\n\n${cleanContent || "*No content provided to improve.*"}\n\n---\n*💡 **Improvements Applied**: Standardized spacing, corrected grammar, and enhanced overall professional tone.*`;
-
-    case "translate": {
-      const lang = language || "Spanish";
-      const translatedContent = performOfflineTranslation(cleanContent, lang);
-      if (lang.toLowerCase() === "spanish") {
-        return `# ${title} (Traducido al Español)\n\nEsta es una traducción elegante y profesional de su nota al español. Mantiene todo el formato original.\n\n## Contenido:\n${translatedContent.replace(/#+/g, "###")}`;
-      } else {
-        return `# ${title} (Translated to ${lang})\n\nThis is an elegant and professional translation of your note into ${lang}.\n\n## Content:\n${translatedContent.replace(/#+/g, "###")}`;
-      }
-    }
-
-    case "action-items": {
-      const tasks = lines
-        .filter(l => l.toLowerCase().includes("todo") || l.toLowerCase().includes("need") || l.startsWith("-") || l.startsWith("*"))
-        .map(l => l.replace(/^[-*+\s\d.]*/, "").trim())
-        .slice(0, 5);
-      if (tasks.length === 0) {
-        tasks.push(`Review and audit ${title} document structure`, `Confirm timeline and deliverables with stakeholders`);
-      }
-      return `### 🎯 Action Items\n\nBased on your note, here are the extracted tasks:\n\n${tasks.map(t => `- [ ] ${t}`).join("\n")}`;
-    }
-
-    case "meeting-summary":
-      return `# 📅 Meeting Minutes: ${title}\n\n**Date**: ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}  \n**Attendees**: Team Leads, Project Owners  \n\n## 📝 Discussion Points\n- Reviewed current progress and layout alignment for ${title}.\n- Addressed open questions and cleared secondary design bottlenecks.\n\n## 💡 Key Decisions\n- Approved the draft specifications and timeline.\n- Confirmed subsequent phase milestones.\n\n## 🎯 Action Items\n- [ ] Distribute meeting minutes to all stakeholders.\n- [ ] Update tracking dashboard with current milestones.`;
-
-    case "checklist":
-      return `### 📋 Step-by-Step Launch Checklist\n\n#### Phase 1: Initiation & Audit\n- [ ] Audit document specifications for **${title}**\n- [ ] Align with product managers on scope\n\n#### Phase 2: Refinement & Validation\n- [ ] Refine core implementation details\n- [ ] Verify styling against design guidelines\n\n#### Phase 3: Deployment & Review\n- [ ] Deploy updates to staging\n- [ ] Conduct final user acceptance review`;
-
-    case "tags": {
-      const tags = ["General", "Enterprise"];
-      const lower = cleanContent.toLowerCase();
-      if (lower.includes("launch") || lower.includes("product")) tags.push("Launch");
-      if (lower.includes("meeting") || lower.includes("sync")) tags.push("Meetings");
-      if (lower.includes("dev") || lower.includes("code") || lower.includes("server")) tags.push("Development");
-      if (lower.includes("design") || lower.includes("style")) tags.push("Design");
-      if (tags.length < 3) tags.push("Workspace");
-      return JSON.stringify(tags.slice(0, 4));
-    }
-
-    case "folders": {
-      let folder = "General";
-      const txt = cleanContent.toLowerCase();
-      if (txt.includes("meeting") || txt.includes("sync") || txt.includes("attendees")) folder = "Meetings";
-      else if (txt.includes("dev") || txt.includes("code") || txt.includes("server") || txt.includes("database")) folder = "Development";
-      else if (txt.includes("design") || txt.includes("style") || txt.includes("layout")) folder = "Design";
-      else if (txt.includes("marketing") || txt.includes("sale") || txt.includes("launch")) folder = "Projects";
-      return JSON.stringify({ suggestedFolder: folder });
-    }
-
-    case "chat": {
-      const query = userQuery?.toLowerCase() || "";
-      if (query.includes("summarize") || query.includes("summary")) {
-        return `Here is a quick summary of **${title}**:\n\nThe document contains details regarding the current workspace setup, containing tags and structure. Let me know if you would like me to rewrite or format it!`;
-      }
-      return `### 🤖 Aura Co-Pilot\n\nI'm here to help you refine your documents! I've analyzed your active note (**${title}**).\n\nRegarding your request: *"${userQuery || "Help me organize this"}"*\n\nHere is a recommendation:\n- Try selecting **Autonomous Agents** to run multi-step workspace workflows.\n- Use **Smart Shortcuts** to summarize or extract tasks.\n\nLet me know how else I can assist!`;
-    }
-
-    default:
-      return `Generated response for action: ${action}`;
-  }
-}
-
 interface ChatMessage {
   sender: "user" | "ai";
   text: string;
   error?: boolean;
+  failure?: AiFailure;
+}
+
+/** Agent definitions store a lucide icon name; render the icon, never the raw string. */
+const AGENT_ICONS: Record<string, React.ComponentType<{ size?: number }>> = { BookOpen, FolderTree, CheckSquare, ShieldAlert };
+function AgentIcon({ name, size = 14 }: { name?: string; size?: number }) {
+  const I = (name && AGENT_ICONS[name]) || Bot;
+  return <I size={size} />;
+}
+
+/** Thrown for any non-success /api/ai response, carrying a typed failure for the UI. */
+class AiRequestError extends Error {
+  failure: AiFailure;
+  constructor(failure: AiFailure) {
+    super(failure.message);
+    this.failure = failure;
+  }
+}
+async function readAiResult(response: Response): Promise<string> {
+  const data = await response.json().catch(() => null);
+  if (response.ok && data && typeof data.result === "string") return data.result;
+  throw new AiRequestError(classifyAiFailure(response.status, data));
+}
+function toFailure(err: unknown): AiFailure {
+  if (err instanceof AiRequestError) return err.failure;
+  return { kind: "unavailable", title: "AI is unavailable", message: "Could not reach the AI service. Check your connection and try again." };
 }
 
 const WRITE_TOOLS = new Set<string>([
@@ -240,7 +127,11 @@ export default function AiPanel({
   const [selectedLanguage, setSelectedLanguage] = useState("Spanish");
   const [isLoading, setIsLoading] = useState(false);
   const [aiResponse, setAiResponse] = useState<string | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<AiFailure | null>(null);
+  const { state: usage, refresh: refreshUsage } = useAiUsage();
+  const usageData = usage.status === "ready" ? usage.data : null;
+  const policy = describePolicy(usageData?.aiPolicy);
+  const quotaExhausted = !!usageData && usageData.limits.aiActionsPerMonth >= 0 && usageData.usage.actions >= usageData.limits.aiActionsPerMonth;
   const [lastAction, setLastAction] = useState<{ action: string; options: { language?: string } } | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [currentTab, setCurrentTab] = useState<"agents" | "shortcuts" | "chat">("agents");
@@ -302,7 +193,7 @@ export default function AiPanel({
   } => {
     const exec = executeSingleToolCall(toolCall, {
       workspaceId: activeWorkspaceId,
-      userEmail: currentUserEmail || "user@aura.enterprise",
+      userEmail: currentUserEmail || "",
       notes: currentNotes,
       folders: currentFolders,
       reminders: currentReminders,
@@ -354,7 +245,7 @@ export default function AiPanel({
 
     const plan = buildDeterministicAgentPlan(selectedAgent, effectiveGoal, {
       workspaceId: activeWorkspaceId,
-      userEmail: currentUserEmail || "user@aura.enterprise",
+      userEmail: currentUserEmail || "",
       notes: workspacePool,
       folders,
       reminders,
@@ -367,11 +258,11 @@ export default function AiPanel({
       workspaceId: activeWorkspaceId,
       agentId: selectedAgent.id,
       agentName: selectedAgent.name,
-      userEmail: currentUserEmail || "user@aura.enterprise",
+      userEmail: currentUserEmail || "",
       goal: effectiveGoal,
       status: "running",
       steps: [],
-      tokensUsed: 420,
+      tokensUsed: 0, // Plans are built deterministically on the client; no model tokens are used.
       createdAt: new Date().toISOString(),
     };
     persistAndSyncRun(baseRun);
@@ -448,11 +339,11 @@ export default function AiPanel({
       steps,
       pendingToolCalls: awaiting ? pending : undefined,
       finalSummary: plan.finalSummary,
-      tokensUsed: 1060,
+      tokensUsed: 0,
       completedAt: awaiting ? undefined : new Date().toISOString(),
     });
     setIsAgentRunning(false);
-    onAddToast(awaiting ? "Agent paused for your approval on write operation." : `${selectedAgent.name} completed workflow!`, awaiting ? "info" : "success");
+    onAddToast(awaiting ? "Run paused: a write action needs your approval." : `${selectedAgent.name} finished.`, awaiting ? "info" : "success");
   };
 
   const handleApprovePendingStep = (stepId: string, approve: boolean) => {
@@ -480,7 +371,7 @@ export default function AiPanel({
         detail: res.output,
         toolCall: { ...target.toolCall, status: "executed", resultSummary: res.output },
       };
-      onAddToast("Approved! Agent executed tool action.", "success");
+      onAddToast("Approved. The action was run.", "success");
     } else {
       updatedSteps[stepIndex] = {
         ...target,
@@ -488,7 +379,7 @@ export default function AiPanel({
         detail: "The pending write operation was rejected. No changes were made.",
         toolCall: { ...target.toolCall, status: "rejected" },
       };
-      onAddToast("Rejected agent write operation.", "info");
+      onAddToast("Rejected. No changes were made.", "info");
     }
 
     const stillPending = (activeRun.pendingToolCalls || []).filter((c) => c.id !== target.toolCall!.id);
@@ -527,7 +418,7 @@ export default function AiPanel({
 
         rec.onstart = () => {
           setIsListening(true);
-          onAddToast("Listening... Speak now.", "info");
+          onAddToast("Listening. Speak now.", "info");
         };
 
         rec.onresult = (event: any) => {
@@ -568,7 +459,7 @@ export default function AiPanel({
 
   const handleAiAction = async (action: string, options: { language?: string } = {}) => {
     if (!note) {
-      onAddToast("Please open a note first to run single-note shortcuts.", "error");
+      onAddToast("Open a note to run quick actions.", "error");
       return;
     }
 
@@ -585,16 +476,9 @@ export default function AiPanel({
 
         const browserTranslatedText = await translateTextBrowser(note.content, sourceLang, targetLang);
         if (browserTranslatedText) {
-          const title = note.content.split("\n")[0]?.replace(/[#*_\-\[\]]/g, "").trim() || "Untitled Document";
-          let finalResult = "";
-          if (targetLang === "es") {
-            finalResult = `# ${title} (Traducido al Español)\n\nEsta es una traducción elegante y profesional de su nota utilizando el traductor local de su navegador. Mantiene todo el formato original.\n\n## Contenido:\n${browserTranslatedText.replace(/#+/g, "###")}`;
-          } else {
-            finalResult = `# ${title} (Traduit en Français)\n\nIl s'agit d'une traduction élégante et professionnelle de votre note à l'aide du traducteur local de votre navigateur. Elle conserve toute sa mise en forme d'origine.\n\n## Contenu:\n${browserTranslatedText.replace(/#+/g, "###")}`;
-          }
-          setAiResponse(finalResult);
+          setAiResponse(browserTranslatedText);
           setIsLoading(false);
-          onAddToast("Browser built-in Translation API utilized!", "success");
+          onAddToast("Translated on this device.", "success");
           return;
         }
       }
@@ -613,47 +497,45 @@ export default function AiPanel({
         }),
       });
 
-      const data = await response.json();
-      if (response.ok && data.result) {
-        setAiResponse(data.result);
-        onAddToast(`AI ${action.charAt(0).toUpperCase() + action.slice(1)} completed!`, "success");
+      const result = await readAiResult(response);
+      invalidateAiUsage();
+      {
+        setAiResponse(result);
 
         if (action === "tags") {
           try {
-            const parsedTags = JSON.parse(data.result);
+            const parsedTags = JSON.parse(result);
             if (Array.isArray(parsedTags)) {
               onUpdateNote({
                 ...note,
                 tags: Array.from(new Set([...note.tags, ...parsedTags])),
                 updatedAt: new Date().toISOString(),
               });
-              onAddToast("Applied suggested tags!", "success");
+              onAddToast("Suggested tags applied.", "success");
             }
           } catch (e) {
             console.error("Tags parser error, display as raw:", e);
           }
         } else if (action === "folders") {
           try {
-            const parsed = JSON.parse(data.result);
+            const parsed = JSON.parse(result);
             if (parsed.suggestedFolder) {
               onUpdateNote({
                 ...note,
                 folder: parsed.suggestedFolder,
                 updatedAt: new Date().toISOString(),
               });
-              onAddToast(`Moved to smart category: ${parsed.suggestedFolder}`, "success");
+              onAddToast(`Moved to ${parsed.suggestedFolder}.`, "success");
             }
           } catch (e) {
             console.error("Folder parser error:", e);
           }
         }
-      } else {
-        throw new Error(data.error || "Failed to generate AI action.");
       }
-    } catch (error: any) {
-      console.warn("AI request failed:", error);
-      setAiError(error?.message || "No AI model could be reached. Check your API key in Settings, then try again.");
-      onAddToast(error?.message ? `AI unavailable: ${error.message}` : "AI is unavailable right now. Your note was not changed.", "error");
+    } catch (error) {
+      const failure = toFailure(error);
+      setAiError(failure);
+      if (failure.kind === "quota" || failure.kind === "policy") refreshUsage();
     } finally {
       setIsLoading(false);
     }
@@ -694,37 +576,31 @@ export default function AiPanel({
         }),
       });
 
-      const data = await response.json();
-      if (response.ok && data.result) {
-        setChatHistory((prev) => [...prev, { sender: "ai", text: data.result }]);
-      } else {
-        throw new Error(data.error || "Failed to connect to AI chat.");
-      }
-    } catch (err: any) {
-      console.warn("AI chat request failed:", err);
-      setChatHistory((prev) => [
-        ...prev,
-        { sender: "ai", text: "AI is unavailable right now (no model reachable). Nothing was changed. Check your API key in Settings or try again.", error: true },
-      ]);
-      onAddToast("AI chat unavailable", "error");
+      const result = await readAiResult(response);
+      invalidateAiUsage();
+      setChatHistory((prev) => [...prev, { sender: "ai", text: result }]);
+    } catch (err) {
+      const failure = toFailure(err);
+      setChatHistory((prev) => [...prev, { sender: "ai", text: failure.message, error: true, failure }]);
+      if (failure.kind === "quota" || failure.kind === "policy") refreshUsage();
     } finally {
       setIsLoading(false);
     }
   };
 
   const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    onAddToast("Copied to clipboard!", "success");
+    void navigator.clipboard?.writeText(text);
+    onAddToast("Copied to clipboard.", "success");
   };
 
   const appendToCurrentNote = (text: string) => {
     if (!note) return;
     onUpdateNote({
       ...note,
-      content: note.content + "\n\n### AI Assistant Output:\n" + text,
+      content: note.content + "\n\n" + text,
       updatedAt: new Date().toISOString(),
     });
-    onAddToast("Appended to current note!", "success");
+    onAddToast("Added to the end of the note.", "success");
   };
 
   const replaceNoteContent = (text: string) => {
@@ -734,7 +610,7 @@ export default function AiPanel({
       content: text,
       updatedAt: new Date().toISOString(),
     });
-    onAddToast("Replaced note with AI draft!", "success");
+    onAddToast("Note content replaced.", "success");
   };
 
   const QUICK_ACTIONS: { id: string; label: string; icon: React.ReactNode }[] = [
@@ -750,14 +626,19 @@ export default function AiPanel({
   const enabledAgents = agents.filter((a) => a.isEnabled);
 
   return (
-    <div id="ai-panel" className="flex h-full w-full flex-shrink-0 flex-col border-l border-line bg-sidebar text-fg md:w-[380px]">
+    <div id="ai-panel" className="flex h-full w-full flex-shrink-0 flex-col border-l border-line bg-panel text-fg md:w-[380px]">
       {/* Header */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
         <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent-soft text-accent" aria-hidden>
             <Bot size={14} />
           </span>
-          <h2 className="truncate text-[14px] font-semibold text-fg">Aura Assistant</h2>
+          <h2 className="truncate text-[14px] font-semibold text-fg">Assistant</h2>
+          {policy && (
+            <Badge tone={usageData?.aiPolicy === "cloud-allowed" ? "neutral" : "warning"} className="hidden sm:inline-flex">
+              <span title={policy.detail}>{policy.label}</span>
+            </Badge>
+          )}
         </div>
         <div className="flex items-center gap-1">
           {onNavigateToAgentStudio && (
@@ -785,6 +666,15 @@ export default function AiPanel({
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex-1 space-y-5 overflow-y-auto p-3">
+          {quotaExhausted && usageData && (
+            <Alert tone="danger" title="Monthly AI quota reached">
+              {`All ${usageData.limits.aiActionsPerMonth.toLocaleString()} AI actions for this month are used.`}
+              {formatReset(usageData.resetsAt) && ` Usage resets on ${formatReset(usageData.resetsAt)}.`}
+            </Alert>
+          )}
+          {usageData?.aiPolicy && usageData.aiPolicy !== "cloud-allowed" && policy && (
+            <Alert tone="info" title={`AI policy: ${policy.label}`}>{policy.detail}</Alert>
+          )}
           {currentTab === "agents" && (
             <>
               <section className="space-y-2">
@@ -812,7 +702,7 @@ export default function AiPanel({
                             isSelected ? "border-accent bg-accent-soft" : "border-line bg-panel hover:bg-hover",
                           )}
                         >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-hover text-[16px]" aria-hidden>{ag.icon}</span>
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-hover text-fg-muted" aria-hidden><AgentIcon name={ag.icon} /></span>
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center justify-between gap-2">
                               <span className="truncate text-[13px] font-medium text-fg">{ag.name}</span>
@@ -869,7 +759,7 @@ export default function AiPanel({
                           )}
                         >
                           <span className="flex min-w-0 items-center gap-2">
-                            <span aria-hidden>{agents.find((ag) => ag.id === r.agentId)?.icon}</span>
+                            <span className="shrink-0 text-fg-muted" aria-hidden><AgentIcon name={agents.find((ag) => ag.id === r.agentId)?.icon} size={13} /></span>
                             <span className="min-w-0">
                               <span className="block truncate text-[13px] font-medium text-fg">{r.agentName}</span>
                               <span className="block truncate text-[12px] text-fg-muted">{r.goal}</span>
@@ -924,7 +814,19 @@ export default function AiPanel({
                   <section className="space-y-2 border-t border-line pt-4">
                     <SectionLabel>Result</SectionLabel>
                     {aiError && !isLoading && (
-                      <ErrorBanner message={aiError} onRetry={lastAction ? () => handleAiAction(lastAction.action, lastAction.options) : undefined} onDismiss={() => setAiError(null)} />
+                      <Alert
+                        tone={aiError.kind === "unavailable" ? "danger" : "warning"}
+                        title={aiError.title}
+                        action={
+                          aiError.kind === "unavailable" && lastAction ? (
+                            <Button size="sm" variant="secondary" onClick={() => handleAiAction(lastAction.action, lastAction.options)}>Retry</Button>
+                          ) : (
+                            <Button size="sm" variant="ghost" onClick={() => setAiError(null)}>Dismiss</Button>
+                          )
+                        }
+                      >
+                        {aiError.message} Your note was not changed.
+                      </Alert>
                     )}
                     {isLoading && <LoadingLines />}
                     {!isLoading && aiResponse && (
@@ -953,7 +855,10 @@ export default function AiPanel({
               />
             ) : (
               <div className="space-y-4" aria-live="polite">
-                {chatHistory.map((msg, idx) => (
+                {chatHistory.map((msg, idx) =>
+                  msg.failure && msg.failure.kind !== "unavailable" ? (
+                    <Alert key={idx} tone="warning" title={msg.failure.title}>{msg.failure.message}</Alert>
+                  ) : (
                   <MessageRow
                     key={idx}
                     sender={msg.sender}
@@ -971,7 +876,8 @@ export default function AiPanel({
                       ) : undefined
                     }
                   />
-                ))}
+                  ),
+                )}
                 {isLoading && <LoadingLines />}
                 <div ref={chatEndRef} />
               </div>

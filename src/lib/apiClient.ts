@@ -1,14 +1,12 @@
-import { auth, isFirebaseConfigured } from "../firebase";
-
 /**
- * fetch wrapper for the Aura API. Attaches the Firebase ID token when a signed-in
- * Firebase user exists. In simulated/guest mode no token is sent; the server only
- * accepts that in local development.
+ * fetch wrapper for the Aura API. Attaches the signed-in user's Firebase ID token. With no signed-in
+ * user it answers 401 locally and makes no network request. Firebase is imported lazily so modules
+ * that merely import apiFetch do not pull the SDK into their chunk.
  */
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  // Guest/demo sessions have no Firebase identity; when Firebase is configured the server would
-  // reject them with 401 anyway, so answer locally instead of generating failing requests.
-  if (isFirebaseConfigured && !auth?.currentUser) {
+  const { auth } = await import("../firebase");
+  const user = auth?.currentUser;
+  if (!user) {
     return new Response(JSON.stringify({ error: "Sign in to use cloud features" }), {
       status: 401,
       headers: { "Content-Type": "application/json" },
@@ -16,13 +14,13 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   }
   const headers = new Headers(init.headers);
   try {
-    const user = auth?.currentUser;
-    if (user) {
-      const token = await user.getIdToken();
-      headers.set("Authorization", `Bearer ${token}`);
-    }
+    headers.set("Authorization", `Bearer ${await user.getIdToken()}`);
   } catch (err) {
-    console.warn("Could not obtain ID token; sending request unauthenticated.", err);
+    console.warn("Could not obtain ID token.", err);
+    return new Response(JSON.stringify({ error: "Session expired. Sign in again." }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
   }
   return fetch(input, { ...init, headers });
 }

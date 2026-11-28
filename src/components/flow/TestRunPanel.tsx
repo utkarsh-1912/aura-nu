@@ -16,8 +16,8 @@ interface Props {
   onCancel: () => void;
   onDecide: (stepKey: string, approved: boolean) => void;
   onOpenRun: (id: string) => void;
-  /** "mock" = stand-in model (guests); "live" = real AI API. Default mock. */
-  aiMode?: "mock" | "live";
+  /** Kept for compatibility; AI steps always call the real API. */
+  aiMode?: "live";
   /** Real notes the run can target; when given a source picker is shown. */
   notes?: NoteRef[];
   sourceId?: string;
@@ -47,28 +47,25 @@ export default function TestRunPanel(p: Props) {
       <div className="flex shrink-0 flex-col gap-2 overflow-y-auto border-b border-line p-3 md:w-72 md:border-b-0 md:border-r">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <h2 className="text-[13px] font-medium text-fg">Test run</h2>
-          {p.aiMode === "live"
-            ? <Badge tone="success" className="font-mono text-[10px]"><span title="Calls the Aura AI API">LIVE AI</span></Badge>
-            : <Badge tone="warning" className="font-mono text-[10px]"><span title="Deterministic stand-in model; sign in to use the real AI">MOCK AI</span></Badge>}
         </div>
         {p.notes && (
-          <Field label="Run on" hint={p.sourceId && p.sourceId !== "sample" ? "A real note. Live runs write to your notes." : "Sandbox sample: nothing real is touched."}>
+          <Field label="Run on" hint={p.sourceId && p.sourceId !== "sample" ? "One of your notes. Live runs write to your notes." : "Test input below. Runs in a sandbox; nothing is saved."}>
             {(f) => (
               <Select {...f} value={p.sourceId ?? "sample"} onChange={(e) => p.onSource?.(e.target.value)}>
-                <option value="sample">Sample note (sandbox)</option>
+                <option value="sample">Test input (sandbox)</option>
                 {p.notes!.map((n) => <option key={n.id} value={n.id}>{n.title || "Untitled"}</option>)}
               </Select>
             )}
           </Field>
         )}
-        <Field label="Sample note title">
-          {(f) => <Input {...f} size="sm" readOnly={!!p.sourceId && p.sourceId !== "sample"} value={p.sampleNote.title} onChange={(e) => p.onSampleChange({ ...p.sampleNote, title: e.target.value })} placeholder="Sample note title" />}
+        <Field label={p.sourceId && p.sourceId !== "sample" ? "Note title" : "Test input title"}>
+          {(f) => <Input {...f} size="sm" readOnly={!!p.sourceId && p.sourceId !== "sample"} value={p.sampleNote.title} onChange={(e) => p.onSampleChange({ ...p.sampleNote, title: e.target.value })} placeholder="Title" />}
         </Field>
-        <Field label="Sample note content">
+        <Field label={p.sourceId && p.sourceId !== "sample" ? "Note content (read-only)" : "Test input content"}>
           {(f) => <Textarea {...f} readOnly={!!p.sourceId && p.sourceId !== "sample"} className="font-mono text-[12px]" rows={4} value={p.sampleNote.content} onChange={(e) => p.onSampleChange({ ...p.sampleNote, content: e.target.value })} />}
         </Field>
         <Field label="Tags">
-          {(f) => <Input {...f} size="sm" value={p.sampleNote.tags.join(", ")} onChange={(e) => p.onSampleChange({ ...p.sampleNote, tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} placeholder="tags, comma separated" />}
+          {(f) => <Input {...f} size="sm" readOnly={!!p.sourceId && p.sourceId !== "sample"} value={p.sampleNote.tags.join(", ")} onChange={(e) => p.onSampleChange({ ...p.sampleNote, tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} placeholder="tags, comma separated" />}
         </Field>
         <Checkbox checked={dry} onChange={setDry} label="Dry run (propose diffs, write nothing)" />
         <div className="flex gap-2">
@@ -91,7 +88,7 @@ export default function TestRunPanel(p: Props) {
           {p.run && (
             <span className="ml-auto flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-fg-muted">
               <Badge tone={STATUS_TONE[p.run.status] ?? "neutral"}>{p.run.status}</Badge>
-              {p.run.dryRun ? "dry-run · " : ""}{p.run.usage.steps} steps · {p.run.usage.tokens} tokens{p.aiMode === "live" ? "" : " (mock)"} · {Math.round(p.run.usage.activeMs)}ms
+              {p.run.dryRun ? "dry-run · " : ""}{p.run.usage.steps} steps · {p.run.usage.tokens} tokens · {Math.round(p.run.usage.activeMs)}ms
             </span>
           )}
         </div>
@@ -111,7 +108,7 @@ export default function TestRunPanel(p: Props) {
             </button>
           )))}
           {tab === "run" && !p.run && (
-            <EmptyState icon={<Play size={18} />} title="No run yet" description="Run the flow on the sample note to see each node's input and output here." className="py-6" />
+            <EmptyState icon={<Play size={18} />} title="No run yet" description="Run the workflow on the test input or one of your notes to see each step's input and output." className="py-6" />
           )}
           {tab === "run" && p.run?.error && <div role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-[12px] text-danger">{p.run.error}</div>}
           {tab === "run" && diffs.length > 0 && (

@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { auth } from "../../firebase";
 import { apiFetch } from "../../lib/apiClient";
-import { MockAiClient } from "../../flow/mock";
 import type { AiClient } from "../../flow/types";
 import { createRealAiClient } from "./aiClient";
 import { FlowLibrary } from "./flowLibrary";
@@ -9,14 +7,15 @@ import { createFlowRuntime } from "./services";
 import { TriggerEngine } from "./triggers";
 import { toNoteRef, StorageIdempotencyStore, type NoteLike } from "./workspaceApi";
 
-/** Chosen per call: signed-in users get the real API, guests the labelled MOCK. */
+/**
+ * Always the real Aura AI API (every session is a signed-in account). When the API is unavailable
+ * the request fails and the run records the error; there is no stand-in model.
+ */
 export function lazyAiClient(): AiClient {
-  const real = createRealAiClient({ fetchFn: apiFetch });
-  const mock = new MockAiClient();
-  const pick = () => (auth?.currentUser ? real : mock);
-  return { complete: (r) => pick().complete(r), agentStep: (r) => pick().agentStep(r) };
+  return createRealAiClient({ fetchFn: apiFetch });
 }
-export const isLiveAi = () => !!auth?.currentUser;
+/** Kept for callers; AI is always live now. */
+export const isLiveAi = () => true;
 
 interface Options<N extends NoteLike> {
   userEmail: string;

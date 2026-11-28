@@ -47,7 +47,8 @@ import {
   ExternalLink,
   Tag,
   Volume2,
-  VolumeX
+  VolumeX,
+  PenTool
 } from "lucide-react";
 import { Note, Workspace, Folder, Settings } from "../types";
 import CodeBlockContainer from "./CodeBlockContainer";
@@ -60,6 +61,8 @@ import { FLAG_TIPTAP_EDITOR, useFlag } from "../features/flags";
 import { isEncryptedNote } from "../features/encryption/helpers";
 import { EncryptNoteDialog, EncryptedNotePanel } from "../features/encryption/EncryptionUi";
 import type { NoteIndexes } from "../features/indexes/useNoteIndexes";
+import { describeSync, type SyncState } from "./shell/SyncStatus";
+import { LazyVersionHistoryDrawer as VersionHistoryDrawer, prefetch as prefetchPanel } from "./shell/lazyPanels";
 
 /** Optional wiring supplied by WorkspacePage (indexes, link navigation, phone back button). */
 export interface EditorExtras {
@@ -70,6 +73,10 @@ export interface EditorExtras {
   createNoteWithTitle?: (title: string) => string | undefined;
   /** Phones: return to the notes list. */
   onBack?: () => void;
+  /** Live note sync state (useNoteSync) for the status bar. */
+  syncState?: SyncState;
+  /** Opens the sketch capture dialog (InkCanvas). */
+  onOpenSketch?: () => void;
 }
 
 interface EditorAreaProps {
@@ -118,10 +125,18 @@ export default function EditorArea({
   const [tiptapOn] = useFlag(FLAG_TIPTAP_EDITOR);
   const [encryptOpen, setEncryptOpen] = useState(false);
   const encrypted = isEncryptedNote(note);
+  // Status bar reflects the real sync engine (local save is immediate; upload state from useNoteSync).
+  const saveState = (() => {
+    const st = extras?.syncState;
+    if (!st) return { label: "Saved on this device", dot: "bg-success", detail: "Changes are saved locally." };
+    const d = describeSync(st);
+    const dot = d.tone === "ok" ? "bg-success" : d.tone === "busy" ? "bg-accent motion-safe:animate-pulse" : d.tone === "warn" ? "bg-warning" : "bg-danger";
+    const label = d.tone === "ok" ? "Saved" : d.tone === "warn" ? "Saved offline" : d.label;
+    return { label, dot, detail: d.detail };
+  })();
   const [viewMode, setViewMode] = useState<"edit" | "preview" | "split">("split");
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [slashMenuCoords, setSlashMenuCoords] = useState({ top: 0, left: 0 });
-  const [isSaving, setIsSaving] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
 
   const handleToggleSpeak = () => {
@@ -151,26 +166,6 @@ export default function EditorArea({
   }, [note?.id]);
   const [showHistory, setShowHistory] = useState(false);
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
-  const [historySearchQuery, setHistorySearchQuery] = useState("");
-  const [historySizeFilter, setHistorySizeFilter] = useState<"all" | "large" | "small">("all");
-
-  const filteredHistory = useMemo(() => {
-    let list = note?.versionHistory || [];
-
-    if (historySearchQuery.trim()) {
-      const q = historySearchQuery.toLowerCase();
-      list = list.filter((v) => v?.content?.toLowerCase()?.includes(q));
-    }
-
-    if (historySizeFilter === "large") {
-      list = list.filter((v) => (v?.content?.length || 0) > 500);
-    } else if (historySizeFilter === "small") {
-      list = list.filter((v) => (v?.content?.length || 0) <= 500);
-    }
-
-    return list;
-  }, [note?.versionHistory, historySearchQuery, historySizeFilter]);
-
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [splitPercentage, setSplitPercentage] = useState(50);
   const isDraggingSplit = useRef(false);
@@ -635,13 +630,6 @@ export default function EditorArea({
       }
     }
 
-    setIsSaving(true);
-    
-    // Auto-save debounce imitation
-    const timer = setTimeout(() => {
-      setIsSaving(false);
-    }, 1000);
-
     // Track version history in local record (up to 5 versions)
     const currentHistory = note.versionHistory || [];
     const lastVersion = currentHistory[0];
@@ -662,7 +650,6 @@ export default function EditorArea({
       updatedAt: new Date().toISOString(),
     });
 
-    return () => clearTimeout(timer);
   };
 
   const handleManualSave = () => {
@@ -677,7 +664,6 @@ export default function EditorArea({
     setUndoStack(remaining);
     setRedoStack((prev) => [...prev, note.content]);
     
-    setIsSaving(true);
     onUpdateNote({
       ...note,
       content: previous,
@@ -692,7 +678,6 @@ export default function EditorArea({
     setRedoStack(remaining);
     setUndoStack((prev) => [...prev, note.content]);
     
-    setIsSaving(true);
     onUpdateNote({
       ...note,
       content: next,
@@ -1050,8 +1035,12 @@ export default function EditorArea({
     handleContentChange(lines.join("\n"));
   };
 
-  // Drag and Drop simulated file handler
+  // Drag and drop: images are embedded (inline data URL, up to 2 MB). Other files are not attached:
+  // there is no file storage backend yet, so nothing pretends to upload them.
+  const MAX_DROP_IMAGE_BYTES = 2 * 1024 * 1024;
+  const hasDraggedFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
   const handleDragOver = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e) || !note || note.isLocked) return;
     e.preventDefault();
     setIsDraggingOver(true);
   };
@@ -1061,25 +1050,19 @@ export default function EditorArea({
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
     e.preventDefault();
     setIsDraggingOver(false);
-
-    // Handle files simulation
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const file = e.dataTransfer.files[0];
-      const fileName = file.name;
-      const fileIcon = file.type.startsWith("image/") ? "🖼️" : "📎";
-      
-      insertMarkdown(`\n${fileIcon} **Uploaded File**: [${fileName}](#file-attachment)\n`);
-    }
-  };
-
-  const handleFileUploadMock = () => {
-    const mockFileNames = ["Q3_Budget_Sheet.xlsx", "Aura_System_Architecture.png", "Meeting_Agenda.pdf"];
-    const randomFile = mockFileNames[Math.floor(Math.random() * mockFileNames.length)];
-    const fileIcon = randomFile.endsWith(".png") ? "🖼️" : "📎";
-
-    insertMarkdown(`\n${fileIcon} **Uploaded File**: [${randomFile}](#file-attachment)\n`);
+    if (!note || note.isLocked) return;
+    const file = Array.from(e.dataTransfer.files || []).find((f) => f.type.startsWith("image/"));
+    if (!file || file.size > MAX_DROP_IMAGE_BYTES) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== "string") return;
+      const alt = file.name.replace(/[\[\]]/g, "").replace(/\.[a-z0-9]+$/i, "") || "Image";
+      insertMarkdown(`\n![${alt}](${reader.result})\n`);
+    };
+    reader.readAsDataURL(file);
   };
 
   // Rollback to historical version
@@ -1814,8 +1797,8 @@ export default function EditorArea({
           <div className="p-3 rounded-full bg-panel shadow-pop border border-line text-accent mb-3">
             <Paperclip size={24} />
           </div>
-          <p className="font-semibold text-[14px] text-fg">Drop file to embed in note</p>
-          <p className="text-[12px] text-fg-muted mt-1">Images, spreadsheets and documents</p>
+          <p className="font-semibold text-[14px] text-fg">Drop an image to embed it</p>
+          <p className="text-[12px] text-fg-muted mt-1">PNG, JPEG, GIF or SVG, up to 2 MB</p>
         </div>
       )}
 
@@ -1898,6 +1881,7 @@ export default function EditorArea({
                 label="Version history"
                 aria-pressed={showHistory}
                 onClick={() => setShowHistory(!showHistory)}
+                onMouseEnter={() => prefetchPanel.history()}
                 className={cn("hidden md:inline-flex", showHistory && "!bg-accent-soft !text-accent")}
               >
                 <History size={15} />
@@ -2219,7 +2203,7 @@ export default function EditorArea({
                                   note.folder === f.id ? "text-success font-semibold" : ""
                                 }`}
                               >
-                                {f.icon || "📁"} {f.name}
+                                {f.name}
                               </button>
                             ))}
                           </div>
@@ -2629,14 +2613,15 @@ export default function EditorArea({
           >
             <Image size={15} />
           </IconButton>
-          <IconButton
-            label="Attach file"
-            onClick={handleFileUploadMock}
-            
-            className={"shrink-0 max-md:!h-10 max-md:!w-10"}
-          >
-            <Paperclip size={15} />
-          </IconButton>
+          {extras?.onOpenSketch && (
+            <IconButton
+              label="Insert sketch"
+              onClick={extras.onOpenSketch}
+              className={"shrink-0 max-md:!h-10 max-md:!w-10"}
+            >
+              <PenTool size={15} />
+            </IconButton>
+          )}
 
           <span className="hidden lg:inline-flex ml-auto shrink-0 items-center gap-1 text-[12px] text-fg-subtle">
             Type <Kbd>/</Kbd> for blocks
@@ -2740,90 +2725,15 @@ export default function EditorArea({
           )}
         </div>
 
-        {/* Version History side-drawer overlay */}
+        {/* Version history side drawer (lazy chunk) */}
         {showHistory && (
-          <div
-            id="version-history-drawer"
-            className={`absolute top-0 right-0 w-80 max-w-full h-full border-l z-30 shadow-pop p-4 flex flex-col bg-raised ${
-              theme === "dark"
-                ? "bg-panel border-line text-fg"
-                : "bg-panel border-line text-fg"
-            }`}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-line mb-4">
-              <h4 className="font-semibold text-[14px] flex items-center gap-2">
-                <History size={15} />
-                Version History
-              </h4>
-              <IconButton size="sm" label="Close version history" onClick={() => setShowHistory(false)}>
-                <X size={14} />
-              </IconButton>
-            </div>
-
-            <p className="text-[12px] text-fg-muted mb-3 leading-relaxed">
-              We capture significant snapshots automatically as you draft. Click any record to roll back content instantly.
-            </p>
-
-            {/* Filters Section */}
-            <div className="flex flex-col gap-2 mb-4">
-              <input
-                type="text"
-                value={historySearchQuery}
-                onChange={(e) => setHistorySearchQuery(e.target.value)}
-                placeholder="Search snapshots"
-                aria-label="Search snapshots"
-                className={`w-full h-8 px-2.5 rounded-md border outline-none text-[13px] focus:border-accent focus:ring-2 focus:ring-accent/25 ${
-                  theme === "dark" ? "bg-panel border-line text-fg placeholder:text-fg-subtle" : "bg-panel border-line text-fg placeholder:text-fg-subtle"
-                }`}
-              />
-              <div className="flex gap-2 items-center">
-                <span className="text-[12px] text-fg-muted">Size</span>
-                <select
-                  value={historySizeFilter}
-                  onChange={(e) => setHistorySizeFilter(e.target.value as any)}
-                  className={`flex-grow h-8 px-2 rounded-md border outline-none text-[12px] cursor-pointer focus:border-accent ${
-                    theme === "dark" ? "bg-panel border-line text-fg" : "bg-panel border-line text-fg"
-                  }`}
-                >
-                  <option value="all">All Snapshots</option>
-                  <option value="large">Large Snapshots (&gt;500 chars)</option>
-                  <option value="small">Small Snapshots (&le;500 chars)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex-grow overflow-y-auto flex flex-col gap-2">
-              {filteredHistory && filteredHistory.length > 0 ? (
-                filteredHistory.map((version, index) => (
-                  <div
-                    key={index}
-                    onClick={() => handleRestoreVersion(version.content)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleRestoreVersion(version.content); } }}
-                    className={`p-3 rounded-lg border text-[13px] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                      theme === "dark"
-                        ? "bg-panel border-line hover:border-line-strong"
-                        : "bg-panel border-line hover:border-line-strong"
-                    }`}
-                  >
-                    <div className="font-semibold text-fg flex items-center gap-1.5">
-                      <Clock size={12} />
-                      {new Date(version.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-                    </div>
-                    <div className="text-[12px] text-fg-muted mt-1">
-                      {new Date(version.timestamp).toLocaleDateString([], { month: "short", day: "numeric" })} • {version.content.length} characters
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="h-40 flex flex-col items-center justify-center text-center text-fg-muted">
-                  <Info size={18} className="mb-1 text-fg-subtle" />
-                  <span className="text-[13px]">No snapshots yet</span>
-                </div>
-              )}
-            </div>
-          </div>
+          <React.Suspense fallback={null}>
+            <VersionHistoryDrawer
+              versions={note.versionHistory || []}
+              onRestore={handleRestoreVersion}
+              onClose={() => setShowHistory(false)}
+            />
+          </React.Suspense>
         )}
       </div>
 
@@ -2860,9 +2770,9 @@ export default function EditorArea({
               )}
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 text-fg-subtle flex-shrink-0" role="status">
-              <span className={`w-1.5 h-1.5 rounded-full ${isSaving ? "bg-warning motion-safe:animate-pulse" : "bg-success"}`}></span>
-              <span>{isSaving ? "Saving" : "Saved"}</span>
+            <div className="flex items-center gap-1.5 text-fg-subtle flex-shrink-0" role="status" title={saveState.detail}>
+              <span className={`w-1.5 h-1.5 rounded-full ${saveState.dot}`}></span>
+              <span className="tabular-nums">{saveState.label}</span>
             </div>
           )}
         </div>

@@ -60,7 +60,7 @@ export function Drawer({
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className="relative flex h-full w-[min(18rem,88vw)] flex-col border-r border-line bg-sidebar shadow-pop outline-none motion-safe:animate-[drawer-in_160ms_ease-out]"
+        className="relative flex h-full w-[min(18rem,88vw)] flex-col border-r border-nav-line bg-nav text-nav-fg shadow-pop outline-none motion-safe:animate-[drawer-in_160ms_ease-out]"
       >
         {children}
       </div>
@@ -103,8 +103,8 @@ export function MobileTabBar({
       type="button"
       onClick={onClick}
       aria-current={on ? "page" : undefined}
-      className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium outline-none transition-colors focus-visible:bg-hover ${
-        on ? "text-accent" : "text-fg-muted active:bg-hover"
+      className={`flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium outline-none transition-colors focus-visible:bg-nav-hover ${
+        on ? "text-nav-selected-fg" : "text-nav-muted hover:text-nav-fg active:bg-nav-hover"
       }`}
     >
       {icon}
@@ -114,7 +114,7 @@ export function MobileTabBar({
   return (
     <nav
       aria-label="Primary"
-      className="z-30 flex shrink-0 items-stretch border-t border-line bg-surface pb-[env(safe-area-inset-bottom)]"
+      className="z-30 flex shrink-0 items-stretch border-t border-nav-line bg-nav pb-[env(safe-area-inset-bottom)]"
     >
       {tab("notes", "Notes", <FileText size={18} aria-hidden />, active === "notes" || active === "home", onNotes)}
       {tab("search", "Search", <Search size={18} aria-hidden />, false, onSearch)}

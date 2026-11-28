@@ -69,25 +69,17 @@ export const TIER_LABELS: Record<UserTier, string> = {
   enterprise: "Enterprise",
 };
 
+/** Token-based tier styling (no raw palette colors). Prefer `<Badge tone={TIER_BADGE_TONE[tier]}>`. */
+export const TIER_BADGE_TONE: Record<UserTier, "neutral" | "accent" | "success"> = {
+  personal: "neutral",
+  team: "accent",
+  enterprise: "accent",
+};
+
 export const TIER_COLORS: Record<UserTier, { bg: string; text: string; border: string; dot: string }> = {
-  personal: {
-    bg: "bg-slate-100 dark:bg-zinc-800",
-    text: "text-slate-600 dark:text-zinc-400",
-    border: "border-slate-200 dark:border-zinc-700",
-    dot: "bg-slate-400",
-  },
-  team: {
-    bg: "bg-blue-50 dark:bg-blue-950/30",
-    text: "text-blue-600 dark:text-blue-400",
-    border: "border-blue-200 dark:border-blue-800",
-    dot: "bg-blue-500",
-  },
-  enterprise: {
-    bg: "bg-violet-50 dark:bg-violet-950/30",
-    text: "text-violet-600 dark:text-violet-400",
-    border: "border-violet-200 dark:border-violet-800",
-    dot: "bg-violet-500",
-  },
+  personal: { bg: "bg-hover", text: "text-fg-muted", border: "border-line", dot: "bg-fg-subtle" },
+  team: { bg: "bg-accent-soft", text: "text-accent", border: "border-line", dot: "bg-accent" },
+  enterprise: { bg: "bg-accent-soft", text: "text-accent", border: "border-line-strong", dot: "bg-accent" },
 };
 
 export const TIER_PRICES = {

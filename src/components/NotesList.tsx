@@ -12,6 +12,7 @@ import {
   FileEdit,
   Globe,
   FolderInput,
+  Folder as FolderIcon,
   ListChecks,
   RotateCcw,
   Lock,
@@ -56,6 +57,18 @@ interface NotesListProps {
 }
 
 // Strip markdown syntax to generate a plain-text preview excerpt
+// Excerpts are cached per note object (notes are replaced immutably on edit), so scrolling and
+// unrelated re-renders do not re-parse markdown.
+const excerptCache = new WeakMap<object, string>();
+function cachedExcerpt(note: Note): string {
+  let v = excerptCache.get(note);
+  if (v === undefined) {
+    v = getPlainTextExcerpt(note.content || "");
+    excerptCache.set(note, v);
+  }
+  return v;
+}
+
 function getPlainTextExcerpt(markdown: string, maxLength = 110): string {
   if (!markdown) return "No content yet";
 
@@ -95,7 +108,7 @@ function formatNoteDate(dateString: string): string {
   }
 }
 
-export default function NotesList({
+function NotesList({
   notes,
   folders,
   activeNoteId,
@@ -382,6 +395,7 @@ export default function NotesList({
   };
 
   const multiMode = isMultiSelectMode || selectedNoteIds.length > 1;
+  const selectedSet = useMemo(() => new Set(selectedNoteIds), [selectedNoteIds]);
 
   const toggleSelected = (id: string) => {
     setSelectedNoteIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -390,8 +404,8 @@ export default function NotesList({
 
   const renderNoteCard = (note: Note) => {
     const isActive = note.id === activeNoteId;
-    const isSelected = selectedNoteIds.includes(note.id);
-    const excerpt = getPlainTextExcerpt(note.content);
+    const isSelected = selectedSet.has(note.id);
+    const excerpt = cachedExcerpt(note);
     const compact = density === "compact";
     const status = note.isTrashed ? "Trashed" : note.isArchived ? "Archived" : note.status || "";
     const statusTone = note.isTrashed ? "danger" : note.status === "Published" ? "success" : note.status === "In Review" ? "warning" : "neutral";
@@ -526,6 +540,63 @@ export default function NotesList({
     { key: "older", label: "Older", items: groupedNotes.older },
   ];
 
+  // ---- Windowing for large lists (hand-rolled, fixed row heights) ----
+  const VIRTUAL_THRESHOLD = 300;
+  const HEADER_H = 28;
+  const rowH = density === "compact" ? 41 : 82;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(800);
+  const scrollRaf = useRef<number | null>(null);
+  const virtualEnabled = !loading && sortedNotes.length > VIRTUAL_THRESHOLD;
+  const onScroll = () => {
+    if (scrollRaf.current !== null) return;
+    scrollRaf.current = requestAnimationFrame(() => {
+      scrollRaf.current = null;
+      setScrollTop(scrollRef.current?.scrollTop ?? 0);
+    });
+  };
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !virtualEnabled) return;
+    setViewportH(el.clientHeight || 800);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 800));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [virtualEnabled]);
+  useEffect(() => () => { if (scrollRaf.current !== null) cancelAnimationFrame(scrollRaf.current); }, []);
+  type VRow = { kind: "header"; key: string; label: string } | { kind: "note"; note: Note };
+  const flatRows = useMemo<VRow[] | null>(() => {
+    if (!virtualEnabled) return null;
+    const out: VRow[] = [];
+    for (const g of groups) {
+      if (g.items.length === 0) continue;
+      out.push({ kind: "header", key: g.key, label: g.label });
+      for (const n of g.items) out.push({ kind: "note", note: n });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [virtualEnabled, groupedNotes, searchResult, sortedNotes]);
+  const rowOffsets = useMemo(() => {
+    if (!flatRows) return null;
+    const offs = new Array<number>(flatRows.length + 1);
+    offs[0] = 0;
+    for (let i = 0; i < flatRows.length; i++) offs[i + 1] = offs[i] + (flatRows[i].kind === "header" ? HEADER_H : rowH);
+    return offs;
+  }, [flatRows, rowH]);
+  const virtual = useMemo(() => {
+    if (!flatRows || !rowOffsets) return null;
+    const overscan = 600;
+    const top = Math.max(0, scrollTop - overscan);
+    const bottom = scrollTop + viewportH + overscan;
+    let lo = 0, hi = flatRows.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (rowOffsets[mid] <= top) lo = mid; else hi = mid - 1; }
+    let end = lo;
+    while (end < flatRows.length && rowOffsets[end] < bottom) end++;
+    return { rows: flatRows.slice(lo, end), offset: rowOffsets[lo], total: rowOffsets[flatRows.length] };
+  }, [flatRows, rowOffsets, scrollTop, viewportH]);
+
   const bulkBtn = "inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-md border border-line bg-panel text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent cursor-pointer";
 
   return (
@@ -633,6 +704,8 @@ export default function NotesList({
 
       {/* List */}
       <div
+        ref={scrollRef}
+        onScroll={virtualEnabled ? onScroll : undefined}
         role="listbox"
         aria-label={`${folderHeading} notes`}
         aria-multiselectable
@@ -661,6 +734,22 @@ export default function NotesList({
               ) : undefined
             }
           />
+        ) : virtual ? (
+          <div style={{ height: virtual.total, position: "relative" }}>
+            <div style={{ transform: `translateY(${virtual.offset}px)` }}>
+              {virtual.rows.map((row) =>
+                row.kind === "header" ? (
+                  <div key={`h-${row.key}`} style={{ height: HEADER_H }} className="flex items-end px-4 pb-1 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">
+                    {row.label}
+                  </div>
+                ) : (
+                  <div key={row.note.id} style={{ height: rowH }} className="overflow-hidden">
+                    {renderNoteCard(row.note)}
+                  </div>
+                ),
+              )}
+            </div>
+          </div>
         ) : (
           groups.filter((g) => g.items.length > 0).map((g) => (
             <div key={g.key} role="group" aria-label={g.label} className="pb-2">
@@ -754,7 +843,7 @@ export default function NotesList({
                             }}
                             className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
                           >
-                            <span className="text-[13px]">{folder.icon || "📁"}</span>
+                            <FolderIcon size={13} className="shrink-0 text-fg-subtle" style={folder.color ? { color: folder.color } : undefined} aria-hidden />
                             <span className="truncate">{folder.name}</span>
                           </button>
                         ))}
@@ -776,3 +865,6 @@ export default function NotesList({
     </div>
   );
 }
+
+/** Memoised: re-renders only when its (stable, deferred) props change. */
+export default React.memo(NotesList);

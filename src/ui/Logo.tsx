@@ -32,7 +32,7 @@ export function Logo({ size = 28, withWordmark = true, className }: { size?: num
     <span className={cn("inline-flex items-center gap-2", className)}>
       <LogoMark size={size} />
       {withWordmark && (
-        <span className="text-[15px] font-semibold tracking-tight text-fg" style={{ fontSize: size * 0.54 }}>
+        <span className="text-[15px] font-semibold tracking-tight" style={{ fontSize: size * 0.54 }}>
           Aura
         </span>
       )}

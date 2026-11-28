@@ -26,6 +26,11 @@ function getKeys() {
   return keys;
 }
 
+/** Auth config that verifies tokens from tokenFor() (production mode: no dev header). */
+export async function authConfig(): Promise<AuthConfig> {
+  return (await getKeys()).cfg;
+}
+
 /** A real Firebase-shaped ID token signed by the test JWKS. */
 export async function tokenFor(email: string): Promise<string> {
   const { priv } = await getKeys();
@@ -89,7 +94,7 @@ export interface HarnessOpts {
   now?: () => number;
 }
 
-/** Mirrors the composition in api/index.ts (public SCIM, /api auth, AI guard, authed routes, v2 sync). */
+/** Mirrors the composition in server/app.ts (public SCIM, /api auth, AI guard, authed routes, v2 sync). */
 export async function makeHarness(opts: HarnessOpts = {}) {
   const { cfg } = await getKeys();
   const orgs = new FakeOrgs();

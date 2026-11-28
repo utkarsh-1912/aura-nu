@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import { Search, FileText, Trash2, Settings as SettingsIcon, Sparkles, Sun, Moon, CornerDownLeft, Layers } from "lucide-react";
+import { Search, FileText, Trash2, Settings as SettingsIcon, Sparkles, Sun, Moon, CornerDownLeft, Layers, Keyboard, Upload } from "lucide-react";
 import { Kbd, Segmented, EmptyState } from "../ui";
 import { Note, Workspace } from "../types";
 import type { NoteIndexes } from "../features/indexes/useNoteIndexes";
@@ -16,7 +16,7 @@ interface CommandPaletteProps {
   onOpenAi: () => void;
   theme: "light" | "dark";
   setTheme: (theme: "light" | "dark") => void;
-  folders: string[];
+  folders: Array<string | { id: string; name: string }>;
   setActiveFolder: (folder: string) => void;
   setActiveNoteId: (id: string | null) => void;
   notes: Note[];
@@ -25,9 +25,11 @@ interface CommandPaletteProps {
   onSelectWorkspace: (id: string) => void;
   /** When ready, note results come from the SearchIndex (ranked, with highlighted snippets). */
   indexes?: NoteIndexes;
+  onOpenShortcuts?: () => void;
+  onImportNotes?: () => void;
 }
 
-export default function CommandPalette({
+function CommandPalette({
   isOpen,
   onClose,
   onNewNote,
@@ -44,6 +46,8 @@ export default function CommandPalette({
   workspaces,
   onSelectWorkspace,
   indexes,
+  onOpenShortcuts,
+  onImportNotes,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [searchScope, setSearchScope] = useState<"current" | "all">("current");
@@ -66,71 +70,35 @@ export default function CommandPalette({
     }
   };
 
-  // Define static system command actions
+  const run = (fn?: () => void) => () => { fn?.(); onClose(); };
   const systemCommands = [
-    {
-      id: "new-note",
-      title: "Create New Document",
-      subtitle: "Launch a clean blank workspace",
-      icon: FileText,
-      action: () => {
-        onNewNote();
-        onClose();
-      }
-    },
-    {
-      id: "open-ai",
-      title: "Activate Aura AI Panel",
-      subtitle: "Summarize, translate or chat with Gemini",
-      icon: Sparkles,
-      action: () => {
-        onOpenAi();
-        onClose();
-      }
-    },
+    { id: "new-note", title: "New note", subtitle: "Create a blank note in this workspace", icon: FileText, action: run(onNewNote) },
+    ...(onImportNotes ? [{ id: "import-notes", title: "Import notes", subtitle: "Markdown, Evernote, Notion or Apple Notes exports", icon: Upload, action: run(onImportNotes) }] : []),
+    { id: "open-ai", title: "Open AI assistant", subtitle: "Summarize, rewrite or ask about your notes", icon: Sparkles, action: run(onOpenAi) },
     {
       id: "toggle-theme",
-      title: `Switch to ${theme === "light" ? "Dark" : "Light"} Theme`,
-      subtitle: "Adjust application color theme",
+      title: `Switch to ${theme === "light" ? "dark" : "light"} theme`,
+      subtitle: "Change the color scheme",
       icon: theme === "light" ? Moon : Sun,
-      action: () => {
-        setTheme(theme === "light" ? "dark" : "light");
-        onClose();
-      }
+      action: run(() => setTheme(theme === "light" ? "dark" : "light")),
     },
-    {
-      id: "open-settings",
-      title: "Configure App Preferences",
-      subtitle: "Adjust font sizes, account status and shortcuts",
-      icon: SettingsIcon,
-      action: () => {
-        onOpenSettings();
-        onClose();
-      }
-    },
-    {
-      id: "delete-note",
-      title: "Trash Current Note",
-      subtitle: "Delete the selected active document",
-      icon: Trash2,
-      action: () => {
-        onDeleteNote();
-        onClose();
-      }
-    },
+    { id: "open-settings", title: "Settings", subtitle: "Preferences, appearance, account and data", icon: SettingsIcon, action: run(onOpenSettings) },
+    ...(onOpenShortcuts ? [{ id: "shortcuts", title: "Keyboard shortcuts", subtitle: "Show every shortcut", icon: Keyboard, action: run(onOpenShortcuts) }] : []),
+    { id: "delete-note", title: "Move current note to trash", subtitle: "You can restore it from Trash", icon: Trash2, action: run(onDeleteNote) },
   ];
 
-  // Convert folders to actions (restricted to current workspace context)
-  const folderCommands = folders.map((folder) => ({
-    id: `folder-${folder}`,
-    title: `Filter Category: ${folder}`,
-    subtitle: `Navigate to the ${folder} folder view`,
-    icon: Layers,
-    action: () => {
-      setActiveFolder(folder);
-      onClose();
-    }
-  }));
+  // Folders (current workspace). Accepts ids with names, or plain names for older callers.
+  const folderCommands = folders.map((folder) => {
+    const id = typeof folder === "string" ? folder : folder.id;
+    const name = typeof folder === "string" ? folder : folder.name;
+    return {
+      id: `folder-${id}`,
+      title: `Go to ${name}`,
+      subtitle: "Folder",
+      icon: Layers,
+      action: run(() => setActiveFolder(id)),
+    };
+  });
 
   // Map notes depending on Search Scope (Current Workspace vs All Workspaces)
   const filteredNotesByScope = notes.filter((note) => {
@@ -323,3 +291,6 @@ export default function CommandPalette({
     </div>
   );
 }
+
+/** While closed the palette renders nothing, so skip re-rendering it when the parent updates (every keystroke). */
+export default React.memo(CommandPalette, (prev, next) => !prev.isOpen && !next.isOpen);

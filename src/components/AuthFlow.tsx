@@ -1,481 +1,432 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ArrowLeft, Check, Eye, EyeOff, Github, Mail } from "lucide-react";
 import {
-  Mail,
-  Lock,
-  User,
-  ArrowRight,
-  Fingerprint,
-  Github,
-  Chrome,
-  AlertCircle,
-  CheckCircle2,
-  Smartphone,
-  Eye,
-  EyeOff,
-  ArrowLeft
-} from "lucide-react";
-import { 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  sendPasswordResetEmail, 
-  updateProfile,
-  GoogleAuthProvider,
   GithubAuthProvider,
-  signInWithPopup
+  GoogleAuthProvider,
+  browserLocalPersistence,
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  updateProfile,
+  type AuthProvider as FirebaseProvider,
+  type User,
 } from "firebase/auth";
-import { auth, isFirebaseConfigured } from "../firebase";
-import { useNavigate, useLocation, Link } from "react-router-dom";
-import { Button, Checkbox, Dialog, Field, IconButton, Input, Logo, Spinner } from "../ui";
+import { auth } from "../firebase";
+import { Alert, Button, Checkbox, Field, IconButton, Input, Logo, Separator, cn } from "../ui";
+import { useAuth } from "../features/auth/AuthProvider";
+import { enabledSocialProviders, isFirebaseConfigured, missingFirebaseEnv, type SocialProvider } from "../features/auth/config";
+import { authErrorCode, mapAuthError, type AuthErrorField } from "../features/auth/errors";
+import { readNext } from "../features/auth/guards";
+import { checkPassword, isStrongPassword, isValidEmail } from "../features/auth/password";
+import { prefetchOnboarding, prefetchWorkspace } from "../features/auth/prefetch";
+
+export type AuthFlowKind = "login" | "register" | "forgot" | "verify";
 
 interface AuthFlowProps {
   theme: "light" | "dark";
-  onAuthSuccess: (userEmail: string, isNewUser: boolean) => void;
   onBackToLanding: () => void;
-  initialFlow?: "login" | "register";
+  initialFlow?: AuthFlowKind;
 }
 
-export default function AuthFlow({
-  theme,
-  onAuthSuccess,
-  onBackToLanding,
-  initialFlow = "login",
-}: AuthFlowProps) {
-  const navigate = useNavigate();
-  const location = useLocation();
+const PATH_TO_FLOW: Record<string, AuthFlowKind> = {
+  "/login": "login",
+  "/register": "register",
+  "/forgot-password": "forgot",
+  "/verify-email": "verify",
+};
 
-  const [flow, setFlow] = useState<
-    "login" | "register" | "forgot" | "reset" | "verify" | "twofactor" | "magiclink"
-  >(initialFlow);
+const RESEND_COOLDOWN_S = 60;
+const LOCKOUT_S = 60;
 
-  React.useEffect(() => {
-    if (location.pathname === "/register") {
-      setFlow("register");
-    } else if (location.pathname === "/login") {
-      setFlow("login");
+type Errors = Partial<Record<AuthErrorField, string>>;
+
+function GoogleMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden fill="currentColor">
+      <path d="M21.35 11.1H12v2.98h5.35c-.23 1.4-1.66 4.1-5.35 4.1-3.22 0-5.85-2.67-5.85-5.96S8.78 6.26 12 6.26c1.83 0 3.06.78 3.76 1.45l2.57-2.47C16.68 3.7 14.55 2.75 12 2.75 6.9 2.75 2.75 6.9 2.75 12S6.9 21.25 12 21.25c5.34 0 8.88-3.75 8.88-9.04 0-.6-.07-1.06-.15-1.51Z" />
+    </svg>
+  );
+}
+
+function useCountdown(): [number, (s: number) => void] {
+  const [until, setUntil] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (until <= now) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [until, now]);
+  const left = Math.max(0, Math.ceil((until - now) / 1000));
+  return [left, (s: number) => {
+    const n = Date.now();
+    setNow(n);
+    setUntil(n + s * 1000);
+  }];
+}
+
+async function sendVerification(user: User) {
+  try {
+    await sendEmailVerification(user, { url: `${window.location.origin}/verify-email` });
+  } catch (err) {
+    // A continue URL on a domain not authorized in Firebase is rejected; send the plain link instead.
+    if (authErrorCode(err) === "auth/unauthorized-continue-uri" || authErrorCode(err) === "auth/invalid-continue-uri") {
+      await sendEmailVerification(user);
+    } else {
+      throw err;
     }
-  }, [location.pathname]);
+  }
+}
 
-  // Input states
+export default function AuthFlow({ onBackToLanding, initialFlow = "login" }: AuthFlowProps) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { user, refreshUser, signOut } = useAuth();
+  const flow: AuthFlowKind = PATH_TO_FLOW[location.pathname.replace(/\/$/, "")] ?? initialFlow;
+  const next = readNext(location.search);
+  const nextQuery = next ? `?next=${encodeURIComponent(next)}` : "";
+  const providers = useMemo(() => enabledSocialProviders(), []);
+
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [code2fa, setCode2fa] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(true);
-  const [acceptTerms, setAcceptTerms] = useState(true);
+  const [remember, setRemember] = useState(true);
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [busy, setBusy] = useState<null | "form" | SocialProvider | "resend" | "check">(null);
+  const [errors, setErrors] = useState<Errors>({});
+  const [notice, setNotice] = useState<string>("");
+  const [lockLeft, startLock] = useCountdown();
+  const [resendLeft, startResend] = useCountdown();
 
-  // Form states
-  const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
-  const [successMsg, setSuccessMsg] = useState("");
+  // Reset transient state when switching between sign-in / sign-up / reset.
+  useEffect(() => {
+    setErrors({});
+    setNotice("");
+    setPassword("");
+    setShowPassword(false);
+  }, [flow]);
 
-  // Passkey Simulation state
-  const [showBiometrics, setShowBiometrics] = useState(false);
-  const [biometricStatus, setBiometricStatus] = useState<"idle" | "scanning" | "success" | "failed">("idle");
-
-  // Compute Password Strength
-  const getPasswordStrength = () => {
-    if (!password) return 0;
-    let score = 0;
-    if (password.length >= 8) score += 1;
-    if (/[A-Z]/.test(password)) score += 1;
-    if (/[0-9]/.test(password)) score += 1;
-    if (/[^A-Za-z0-9]/.test(password)) score += 1;
-    return score;
+  const fail = (err: unknown) => {
+    const mapped = mapAuthError(err);
+    if (authErrorCode(err) === "auth/too-many-requests") startLock(LOCKOUT_S);
+    setErrors({ [mapped.field]: mapped.message });
   };
 
-  const strengthScore = getPasswordStrength();
-  const strengthLabels = ["Weak", "Medium", "Good", "Excellent"];
-
-  const handleValidationAndSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg("");
-    setSuccessMsg("");
-    setIsLoading(true);
+    if (!auth || busy || lockLeft > 0) return;
+    setNotice("");
+    const errs: Errors = {};
+    if (!isValidEmail(email)) errs.email = "Enter a valid email address.";
+    if (flow === "login" && !password) errs.password = "Enter your password.";
+    if (flow === "register") {
+      if (!name.trim()) errs.name = "Enter your name.";
+      if (!isStrongPassword(password)) errs.password = "Password does not meet the requirements below.";
+      if (!acceptTerms) errs.form = "Accept the Terms of Service and Privacy Policy to continue.";
+    }
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
 
-    if (isFirebaseConfigured && auth) {
-      try {
-        if (flow === "login") {
-          if (!email.includes("@")) {
-            setErrorMsg("Please introduce a valid email address.");
-            setIsLoading(false);
-            return;
-          }
-          if (password.length < 6) {
-            setErrorMsg("Password must be at least 6 characters.");
-            setIsLoading(false);
-            return;
-          }
-          await signInWithEmailAndPassword(auth, email, password);
-          setIsLoading(false);
-          onAuthSuccess(email, false);
-        } else if (flow === "register") {
-          if (!name.trim()) {
-            setErrorMsg("Please introduce your full name.");
-            setIsLoading(false);
-            return;
-          }
-          if (!email.includes("@")) {
-            setErrorMsg("Please introduce a valid email address.");
-            setIsLoading(false);
-            return;
-          }
-          if (strengthScore < 2) {
-            setErrorMsg("Please choose a stronger password matching the indicators.");
-            setIsLoading(false);
-            return;
-          }
-          if (!acceptTerms) {
-            setErrorMsg("Please accept our Terms and Privacy Policy first.");
-            setIsLoading(false);
-            return;
-          }
-          const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-          if (userCredential.user) {
-            await updateProfile(userCredential.user, { displayName: name });
-          }
-          setIsLoading(false);
-          onAuthSuccess(email, true);
-        } else if (flow === "forgot") {
-          if (!email.includes("@")) {
-            setErrorMsg("Please introduce a valid email address.");
-            setIsLoading(false);
-            return;
-          }
-          await sendPasswordResetEmail(auth, email);
-          setIsLoading(false);
-          setSuccessMsg("We sent a password reset email to your inbox.");
-        }
-      } catch (err: any) {
-        setIsLoading(false);
-        let msg = err.message || "An authentication error occurred.";
-        if (msg.includes("auth/operation-not-allowed")) {
-          msg = "Email/Password sign-in is not enabled in your Firebase Console. Please go to your Firebase project portal > Authentication > Sign-in method, and enable the Email/Password provider.";
-        }
-        setErrorMsg(msg);
+    setBusy("form");
+    try {
+      if (flow === "login") {
+        prefetchWorkspace();
+        await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+        // The route guard redirects once the session updates.
+      } else if (flow === "register") {
+        prefetchOnboarding();
+        await setPersistence(auth, browserLocalPersistence);
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await updateProfile(cred.user, { displayName: name.trim() });
+        await sendVerification(cred.user);
+        await refreshUser().catch(() => null);
+      } else if (flow === "forgot") {
+        await sendPasswordResetEmail(auth, email.trim());
+        setNotice(`If an account exists for ${email.trim()}, a password reset link is on its way. Check your inbox and spam folder.`);
+        startResend(RESEND_COOLDOWN_S);
       }
-      return;
-    } else {
-      setIsLoading(false);
-      setErrorMsg("Firebase Identity Service is not configured. Please define your environment credentials in .env to activate authentication features.");
+    } catch (err) {
+      // Reset requests must not reveal whether an account exists.
+      if (flow === "forgot" && authErrorCode(err) === "auth/user-not-found") {
+        setNotice(`If an account exists for ${email.trim()}, a password reset link is on its way.`);
+      } else {
+        fail(err);
+      }
+    } finally {
+      setBusy(null);
     }
   };
 
-  const handleBiometricTrigger = () => {
-    setErrorMsg("Passkey authentication must be configured inside your workspace Settings > Privacy & Security panel first.");
-  };
-
-  const triggerSocialLogin = async (platform: string) => {
-    if (isFirebaseConfigured && auth) {
-      setIsLoading(true);
-      setErrorMsg("");
-      try {
-        let provider;
-        if (platform === "Google") {
-          provider = new GoogleAuthProvider();
-        } else if (platform === "GitHub") {
-          provider = new GithubAuthProvider();
-        }
-        if (provider) {
-          const result = await signInWithPopup(auth, provider);
-          if (result.user && result.user.email) {
-            onAuthSuccess(result.user.email, false);
-          }
-        }
-      } catch (err: any) {
-        console.error(`${platform} social login failed:`, err);
-        let msg = err.message || `${platform} authentication failed.`;
-        if (msg.includes("auth/unauthorized-domain")) {
-          msg = `This domain (${window.location.hostname}) is not authorized for Firebase OAuth redirects. Please go to your Firebase Console > Authentication > Settings > Authorised domains, and add "${window.location.hostname}" to the list.`;
-        }
-        setErrorMsg(msg);
-      } finally {
-        setIsLoading(false);
+  const handleSocial = async (p: SocialProvider) => {
+    if (!auth || busy) return;
+    setErrors({});
+    setBusy(p);
+    prefetchWorkspace();
+    const provider: FirebaseProvider = p === "google" ? new GoogleAuthProvider() : new GithubAuthProvider();
+    if (provider instanceof GoogleAuthProvider) provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      await setPersistence(auth, browserLocalPersistence);
+      await signInWithPopup(auth, provider);
+    } catch (err) {
+      if (authErrorCode(err) === "auth/popup-blocked") {
+        await signInWithRedirect(auth, provider).catch(fail);
+      } else if (authErrorCode(err) !== "auth/popup-closed-by-user" && authErrorCode(err) !== "auth/cancelled-popup-request") {
+        fail(err);
       }
-    } else {
-      setErrorMsg("Firebase Identity Service is not configured. Social login is unavailable.");
+    } finally {
+      setBusy(null);
     }
   };
 
-  const titles: Record<typeof flow, string> = {
-    login: "Sign in to Aura",
-    register: "Create your account",
-    forgot: "Reset your password",
-    reset: "Choose a new password",
-    verify: "Verify your email",
-    twofactor: "Two-factor authentication",
-    magiclink: "Email me a sign-in link",
+  const handleResendVerification = async () => {
+    if (!auth?.currentUser || resendLeft > 0) return;
+    setBusy("resend");
+    setErrors({});
+    try {
+      await sendVerification(auth.currentUser);
+      setNotice(`Verification email sent to ${auth.currentUser.email}.`);
+      startResend(RESEND_COOLDOWN_S);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(null);
+    }
   };
-  const subtitles: Record<typeof flow, string> = {
-    login: "Welcome back. Enter your details to continue.",
-    register: "Start with a free workspace. No credit card needed.",
-    forgot: "Enter your email and we will send a reset link.",
-    reset: "Use at least 8 characters with a mix of letters and numbers.",
-    verify: "Enter the 6-digit code we sent to your email.",
-    twofactor: "Enter the 6-digit code from your authenticator app.",
-    magiclink: "We will email you a link that signs you in.",
-  };
-  const submitLabels: Record<typeof flow, string> = {
-    login: "Sign in",
-    register: "Create account",
-    forgot: "Send reset link",
-    reset: "Save new password",
-    verify: "Confirm",
-    twofactor: "Verify code",
-    magiclink: "Send sign-in link",
-  };
-  const strengthTone = strengthScore < 2 ? "bg-danger" : strengthScore < 3 ? "bg-warning" : "bg-success";
-  const linkBtn =
-    "rounded-sm py-1 text-[12px] font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent";
 
-  return (
-    <div
-      id="auth-flow-viewport"
-      className="flex min-h-screen w-full flex-col items-center bg-surface px-4 py-8 text-fg"
-    >
-      <div className="flex w-full max-w-[400px] flex-1 flex-col justify-center gap-6">
-        <div className="flex flex-col items-center gap-5">
-          <Logo size={32} />
-          <div className="text-center">
-            <h1 className="text-[20px] font-semibold tracking-tight">{titles[flow]}</h1>
-            <p className="mt-1 text-[13px] text-fg-muted">{subtitles[flow]}</p>
-          </div>
+  const handleCheckVerified = async () => {
+    setBusy("check");
+    setErrors({});
+    setNotice("");
+    try {
+      const fresh = await refreshUser();
+      if (fresh && !fresh.emailVerified) setErrors({ form: "Your email is not verified yet. Open the link in the email we sent, then try again." });
+      // When verified, the route guard moves on to onboarding or the workspace.
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleUseOtherAccount = async () => {
+    await signOut();
+    navigate("/login", { replace: true });
+  };
+
+  const copy: Record<AuthFlowKind, { title: string; subtitle: string }> = {
+    login: { title: "Sign in to Aura", subtitle: "Welcome back. Sign in to your workspace." },
+    register: { title: "Create your account", subtitle: "Set up a workspace for you and your team." },
+    forgot: { title: "Reset your password", subtitle: "Enter your account email and we will send you a reset link." },
+    verify: { title: "Verify your email", subtitle: "Confirm your address to finish creating your account." },
+  };
+
+  const showSocial = (flow === "login" || flow === "register") && providers.length > 0;
+  const rules = checkPassword(password);
+
+  let body: React.ReactNode;
+  if (!isFirebaseConfigured || !auth) {
+    const missing = missingFirebaseEnv();
+    body = (
+      <Alert tone="warning" title="Authentication is not configured">
+        <p>
+          Sign-in is disabled because this deployment has no Firebase project configured. An administrator must set these environment variables
+          and rebuild:
+        </p>
+        <ul className="mt-2 space-y-1 font-mono text-[12px] text-fg">
+          {(missing.length ? missing : ["VITE_FIREBASE_API_KEY", "VITE_FIREBASE_AUTH_DOMAIN", "VITE_FIREBASE_PROJECT_ID", "VITE_FIREBASE_APP_ID"]).map((k) => (
+            <li key={k}>{k}</li>
+          ))}
+        </ul>
+        <p className="mt-2">Then enable the Email/Password provider (and Google, if used) in Firebase Authentication.</p>
+      </Alert>
+    );
+  } else if (flow === "verify") {
+    body = (
+      <div className="space-y-4">
+        <div className="flex items-start gap-3 rounded-lg border border-line bg-sidebar px-3.5 py-3">
+          <Mail size={16} className="mt-0.5 shrink-0 text-fg-muted" aria-hidden />
+          <p className="text-[13px] text-fg-muted">
+            We sent a verification link to <span className="font-medium text-fg">{user?.email ?? "your email"}</span>. Open it, then continue here.
+          </p>
         </div>
-
-        <div className="rounded-lg border border-line bg-panel p-5 shadow-soft sm:p-6">
-          {errorMsg && (
-            <div role="alert" className="mb-4 flex items-start gap-2 rounded-md border border-danger/30 bg-danger-soft px-3 py-2.5 text-[13px] text-danger">
-              <AlertCircle size={15} className="mt-0.5 shrink-0" />
-              <span>{errorMsg}</span>
+        {notice && <Alert tone="success" title={notice} />}
+        {errors.form && <Alert tone="danger" title={errors.form} />}
+        <Button variant="primary" size="lg" className="w-full" loading={busy === "check"} onClick={handleCheckVerified}>
+          I have verified my email
+        </Button>
+        <Button variant="secondary" size="lg" className="w-full" loading={busy === "resend"} disabled={resendLeft > 0} onClick={handleResendVerification}>
+          {resendLeft > 0 ? `Resend email in ${resendLeft}s` : "Resend verification email"}
+        </Button>
+        <p className="text-center text-[12px] text-fg-muted">
+          Wrong address?{" "}
+          <button type="button" onClick={handleUseOtherAccount} className="font-medium text-accent hover:underline">
+            Use a different account
+          </button>
+        </p>
+      </div>
+    );
+  } else {
+    body = (
+      <div className="space-y-5">
+        {showSocial && (
+          <>
+            <div className="space-y-2">
+              {providers.includes("google") && (
+                <Button variant="secondary" size="lg" className="w-full" loading={busy === "google"} disabled={!!busy} leadingIcon={<GoogleMark />} onClick={() => handleSocial("google")}>
+                  Continue with Google
+                </Button>
+              )}
+              {providers.includes("github") && (
+                <Button variant="secondary" size="lg" className="w-full" loading={busy === "github"} disabled={!!busy} leadingIcon={<Github size={16} />} onClick={() => handleSocial("github")}>
+                  Continue with GitHub
+                </Button>
+              )}
             </div>
-          )}
-          {successMsg && (
-            <div role="status" className="mb-4 flex items-start gap-2 rounded-md border border-success/30 bg-success-soft px-3 py-2.5 text-[13px] text-success">
-              <CheckCircle2 size={15} className="mt-0.5 shrink-0" />
-              <span>{successMsg}</span>
+            <div className="flex items-center gap-3" aria-hidden>
+              <Separator className="flex-1" />
+              <span className="text-[11px] uppercase tracking-wide text-fg-subtle">or</span>
+              <Separator className="flex-1" />
             </div>
-          )}
+          </>
+        )}
 
-          <form onSubmit={handleValidationAndSubmit} className="flex flex-col gap-4">
-            {flow === "register" && (
-              <Field label="Full name">
+        <form noValidate onSubmit={handleSubmit} className="space-y-4">
+          {flow === "register" && (
+            <Field label="Full name" error={errors.name}>
+              {(p) => <Input {...p} size="lg" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />}
+            </Field>
+          )}
+          <Field label={flow === "register" ? "Work email" : "Email"} error={errors.email}>
+            {(p) => (
+              <Input {...p} size="lg" type="email" inputMode="email" autoComplete="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" />
+            )}
+          </Field>
+          {flow !== "forgot" && (
+            <div className="space-y-1.5">
+              <Field label="Password" error={errors.password}>
                 {(p) => (
                   <Input
                     {...p}
                     size="lg"
-                    type="text"
-                    autoComplete="name"
-                    placeholder="Ada Lovelace"
-                    leadingIcon={<User size={14} />}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={flow === "register" ? "new-password" : "current-password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    trailing={
+                      <IconButton label={showPassword ? "Hide password" : "Show password"} size="sm" variant="ghost" onClick={() => setShowPassword((v) => !v)}>
+                        {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                      </IconButton>
+                    }
                   />
                 )}
               </Field>
-            )}
-
-            {flow !== "reset" && flow !== "verify" && flow !== "twofactor" && (
-              <Field label="Email">
-                {(p) => (
-                  <Input
-                    {...p}
-                    size="lg"
-                    type="email"
-                    autoComplete="email"
-                    placeholder="name@company.com"
-                    leadingIcon={<Mail size={14} />}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                  />
-                )}
-              </Field>
-            )}
-
-            {(flow === "login" || flow === "register" || flow === "reset") && (
-              <div className="flex flex-col gap-2">
-                <Field label="Password" hint={flow === "register" ? "Minimum 8 characters." : undefined}>
-                  {(p) => (
-                    <Input
-                      {...p}
-                      size="lg"
-                      type={showPassword ? "text" : "password"}
-                      autoComplete={flow === "login" ? "current-password" : "new-password"}
-                      placeholder="Password"
-                      leadingIcon={<Lock size={14} />}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                      trailing={
-                        <IconButton
-                          label={showPassword ? "Hide password" : "Show password"}
-                          aria-pressed={showPassword}
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setShowPassword(!showPassword)}
-                        >
-                          {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
-                        </IconButton>
-                      }
-                    />
-                  )}
-                </Field>
-                {flow === "login" && (
-                  <button type="button" onClick={() => setFlow("forgot")} className={`self-end ${linkBtn}`}>
+              {flow === "login" && (
+                <div className="flex items-center justify-between pt-1">
+                  <Checkbox checked={remember} onChange={setRemember} label="Keep me signed in" />
+                  <Link to={`/forgot-password${nextQuery}`} className="text-[12px] font-medium text-accent hover:underline">
                     Forgot password?
-                  </button>
-                )}
-                {(flow === "register" || flow === "reset") && password.length > 0 && (
-                  <div className="flex flex-col gap-1.5" aria-live="polite">
-                    <div className="flex justify-between text-[12px] text-fg-muted">
-                      <span>Password strength</span>
-                      <span className="font-medium text-fg">{strengthLabels[Math.min(strengthScore, 3)]}</span>
-                    </div>
-                    <div className="grid h-1 grid-cols-4 gap-1" aria-hidden="true">
-                      {[0, 1, 2, 3].map((val) => (
-                        <div key={val} className={`h-full rounded-full ${val <= strengthScore ? strengthTone : "bg-active"}`} />
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {flow === "verify" && (
-              <Field label="6-digit verification code">
-                {(p) => (
-                  <Input
-                    {...p}
-                    size="lg"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    placeholder="000000"
-                    className="text-center font-mono tracking-[0.4em]"
-                    required
-                  />
-                )}
-              </Field>
-            )}
-
-            {flow === "twofactor" && (
-              <Field label="Authenticator code">
-                {(p) => (
-                  <Input
-                    {...p}
-                    size="lg"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    placeholder="123456"
-                    leadingIcon={<Smartphone size={14} />}
-                    value={code2fa}
-                    onChange={(e) => setCode2fa(e.target.value.replace(/\D/g, ""))}
-                    className="font-mono tracking-widest"
-                    required
-                  />
-                )}
-              </Field>
-            )}
-
-            {flow === "login" && (
-              <div className="flex items-center justify-between gap-3">
-                <Checkbox checked={rememberMe} onChange={setRememberMe} label="Remember this device" />
-                <button type="button" onClick={() => setFlow("magiclink")} className={linkBtn}>
-                  Use a magic link
-                </button>
-              </div>
-            )}
-
-            {flow === "register" && (
-              <div className="flex flex-col gap-1.5">
-                <Checkbox checked={acceptTerms} onChange={setAcceptTerms} label="I agree to the Terms and Privacy Policy" />
-                <p className="pl-6 text-[12px] text-fg-muted">
-                  Read the{" "}
-                  <Link to="/terms" className="font-medium text-accent hover:underline">Terms</Link> and{" "}
-                  <Link to="/privacy" className="font-medium text-accent hover:underline">Privacy Policy</Link>.
-                </p>
-              </div>
-            )}
-
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              loading={isLoading}
-              trailingIcon={<ArrowRight size={15} />}
-              className="mt-1 w-full max-sm:h-11"
-            >
-              {submitLabels[flow]}
-            </Button>
-          </form>
-
-          {(flow === "login" || flow === "register") && (
-            <div className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
-              <p className="text-center text-[12px] text-fg-subtle">Or continue with</p>
-              <Button variant="secondary" size="lg" className="w-full max-sm:h-11" onClick={handleBiometricTrigger} leadingIcon={<Fingerprint size={15} />}>
-                Passkey
-              </Button>
-              <div className="grid grid-cols-2 gap-2.5">
-                <Button variant="secondary" size="lg" className="max-sm:h-11" disabled={isLoading} onClick={() => triggerSocialLogin("Google")} leadingIcon={<Chrome size={14} />}>
-                  Google
-                </Button>
-                <Button variant="secondary" size="lg" className="max-sm:h-11" disabled={isLoading} onClick={() => triggerSocialLogin("GitHub")} leadingIcon={<Github size={14} />}>
-                  GitHub
-                </Button>
-              </div>
+                  </Link>
+                </div>
+              )}
+              {flow === "register" && (
+                <ul className="grid grid-cols-1 gap-1 pt-1 sm:grid-cols-2" aria-label="Password requirements">
+                  {rules.map((r) => (
+                    <li key={r.id} className={cn("flex items-center gap-1.5 text-[12px]", r.ok ? "text-success" : "text-fg-subtle")}>
+                      <Check size={12} aria-hidden className={r.ok ? "opacity-100" : "opacity-40"} />
+                      <span>{r.label}</span>
+                      <span className="sr-only">{r.ok ? "(met)" : "(not met)"}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
-          )}
-        </div>
-
-        <div className="flex flex-col items-center gap-2 text-[13px] text-fg-muted">
-          {flow === "login" && (
-            <p>
-              New to Aura?{" "}
-              <button type="button" onClick={() => navigate("/register")} className={linkBtn}>
-                Create an account
-              </button>
-            </p>
           )}
           {flow === "register" && (
-            <p>
-              Already have an account?{" "}
-              <button type="button" onClick={() => navigate("/login")} className={linkBtn}>
-                Sign in
-              </button>
-            </p>
+            <div className="text-[12px] text-fg-muted">
+              <Checkbox checked={acceptTerms} onChange={setAcceptTerms} label="I agree to the Terms of Service and Privacy Policy" />
+              <p className="mt-1 pl-6">
+                Read the{" "}
+                <Link to="/terms" className="text-accent hover:underline">Terms</Link> and{" "}
+                <Link to="/privacy" className="text-accent hover:underline">Privacy Policy</Link>.
+              </p>
+            </div>
           )}
-          {(flow === "forgot" || flow === "magiclink" || flow === "twofactor" || flow === "verify") && (
-            <button type="button" onClick={() => setFlow("login")} className={linkBtn}>
-              Back to sign in
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onBackToLanding}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-md px-2 text-fg-muted hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <ArrowLeft size={13} /> Back to home
-          </button>
-        </div>
-      </div>
 
-      <Dialog
-        open={showBiometrics}
-        onClose={() => setShowBiometrics(false)}
-        title="Passkey sign-in"
-        description={biometricStatus === "success" ? "Passkey verified." : "Waiting for your device to confirm."}
-        size="sm"
-      >
-        <div className="flex items-center justify-center gap-2 py-4 text-[13px] text-fg-muted">
-          {biometricStatus === "scanning" && <Spinner />}
-          {biometricStatus === "success" && <CheckCircle2 size={18} className="text-success" />}
-          <Fingerprint size={18} />
+          {notice && <Alert tone="success" title="Check your email">{notice}</Alert>}
+          {errors.form && <Alert tone="danger" title={errors.form} />}
+
+          <Button
+            type="submit"
+            variant="primary"
+            size="lg"
+            className="w-full"
+            loading={busy === "form"}
+            disabled={!!busy || lockLeft > 0 || (flow === "forgot" && resendLeft > 0)}
+            onMouseEnter={flow === "login" ? prefetchWorkspace : undefined}
+          >
+            {lockLeft > 0
+              ? `Try again in ${lockLeft}s`
+              : flow === "login"
+                ? "Sign in"
+                : flow === "register"
+                  ? "Create account"
+                  : resendLeft > 0
+                    ? `Send again in ${resendLeft}s`
+                    : "Send reset link"}
+          </Button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-surface text-fg">
+      <header className="flex h-14 items-center justify-between px-4 sm:px-6">
+        <Link to="/" aria-label="Aura home" onClick={(e) => { e.preventDefault(); onBackToLanding(); }}>
+          <Logo size={24} />
+        </Link>
+        {flow === "login" && (
+          <p className="text-[13px] text-fg-muted">
+            New to Aura?{" "}
+            <Link to={`/register${nextQuery}`} className="font-medium text-accent hover:underline">Create an account</Link>
+          </p>
+        )}
+        {flow === "register" && (
+          <p className="text-[13px] text-fg-muted">
+            Have an account?{" "}
+            <Link to={`/login${nextQuery}`} className="font-medium text-accent hover:underline">Sign in</Link>
+          </p>
+        )}
+      </header>
+
+      <main className="flex flex-1 items-start justify-center px-4 pb-12 pt-8 sm:items-center sm:pt-0">
+        <div className="w-full max-w-[400px]">
+          <div className="rounded-lg border border-line bg-panel p-6 shadow-soft sm:p-8">
+            <h1 className="text-[20px] font-semibold tracking-tight">{copy[flow].title}</h1>
+            <p className="mb-6 mt-1 text-[13px] text-fg-muted">{copy[flow].subtitle}</p>
+            {body}
+          </div>
+          {flow === "forgot" && (
+            <Link to={`/login${nextQuery}`} className="mt-4 inline-flex items-center gap-1.5 text-[13px] text-fg-muted hover:text-fg">
+              <ArrowLeft size={14} aria-hidden /> Back to sign in
+            </Link>
+          )}
         </div>
-      </Dialog>
+      </main>
+
+      <footer className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-4 pb-6 text-[12px] text-fg-subtle">
+        <Link to="/terms" className="hover:text-fg">Terms</Link>
+        <Link to="/privacy" className="hover:text-fg">Privacy</Link>
+        <Link to="/security" className="hover:text-fg">Security</Link>
+        <Link to="/status" className="hover:text-fg">Status</Link>
+      </footer>
     </div>
   );
 }

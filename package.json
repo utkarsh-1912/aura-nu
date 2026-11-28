@@ -9,9 +9,15 @@
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/tsconfig.tsbuildinfo",
+    "test": "vitest run",
+    "analyze": "vite build --mode analyze && node tests/perf/bundleBudget.mjs dist",
+    "perf:budget": "node tests/perf/bundleBudget.mjs dist",
+    "perf:api": "tsx tests/perf/bench.ts"
   },
   "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
     "@google/genai": "^2.4.0",
     "@sentry/node": "^10.69.0",
     "@sentry/react": "^10.69.0",
@@ -30,6 +36,7 @@
     "@types/prismjs": "^1.26.6",
     "@vitejs/plugin-react": "^5.0.4",
     "@xyflow/react": "^13.0.2",
+    "compression": "^1.8.1",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "express-rate-limit": "^8.7.5",
@@ -54,6 +61,7 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
+    "@types/compression": "^1.8.1",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/supertest": "^7.2.1",
@@ -61,6 +69,7 @@
     "@types/ws": "^8.18.2",
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.25.0",
+    "rollup-plugin-visualizer": "^5.14.0",
     "supertest": "^7.3.2",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",

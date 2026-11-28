@@ -27,17 +27,8 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem("aura-user");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return null;
-      }
-    }
-    return { email: "sandbox@aura.io", displayName: "Sandbox User" };
-  });
+  // Populated from the Firebase session (src/features/auth/AuthProvider); never a demo/guest user.
+  const [user, setUser] = useState<UserProfile | null>(null);
 
   const [userTier, setUserTier] = useState<UserTier>("enterprise");
   const [orgRole, setOrgRole] = useState<OrgRole>("OrgOwner");

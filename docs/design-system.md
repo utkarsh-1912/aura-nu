@@ -1,5 +1,9 @@
 # Aura design system
 
+> **Enterprise bar (current pass).** Restrained, information-dense, trustworthy. No emoji in UI chrome, no decorative illustrations,
+> no placeholder or sample data presented as real, no invented metrics/testimonials/logos. Every number on screen comes from
+> real state or an API; when there is nothing yet, show a designed empty state with the next action.
+
 Direction: modern productivity (Linear / Notion-like). Calm, dense, keyboard-first. One accent. No decorative gradients or glass.
 Live reference: run the app and open `/design`. Source: `src/ui/*`, tokens in `src/index.css`.
 
@@ -25,8 +29,16 @@ Type scale: `text-[11px]` meta, `[12px]` labels, `[13px]` UI, `[14px]` emphasis,
 Radius: controls 6-8px (`rounded-md`), panels/cards 12px (`rounded-lg`), pills `rounded-full`.
 Motion: 120-180ms ease-out for hover/open; no bouncing; wrap larger animations in `motion-safe:`.
 
+## Aura modes (themes)
+Slack-style color themes, independent of light/dark: `aura` (default), `plum`, `ocean`, `forest`, `ember`, `rose`, `graphite`, `sand`, `contrast` (accessibility).
+A mode recolors the **navigation rail** and the **accent**; `contrast` also strengthens text and borders. Applied as `<html data-aura-mode>` by `src/ui/theme.ts` (`useAuraMode`, `setAuraMode`); picker: `<AuraModePicker />`.
+Navigation surfaces (workspace sidebar, mobile tab bar, app rail) MUST use the nav tokens so modes work:
+`bg-nav` `text-nav-fg` `text-nav-muted` `hover:bg-nav-hover` `bg-nav-active` `border-nav-line` and selected items `bg-nav-selected text-nav-selected-fg`.
+Everything else keeps using surface/panel/fg tokens. Never use `bg-sidebar` for navigation (it is a neutral subtle surface for table headers, code blocks, etc.).
+
 ## Components (`import { ... } from "../ui"`)
 `Button` (primary | secondary | subtle | ghost | danger; sm/md/lg; loading), `IconButton` (needs `label`), `Input`, `Textarea`, `Select`, `Field` (label + hint/error wiring), `Switch`, `Checkbox`, `Dialog` (focus trap, Esc, bottom sheet on phones), `Menu` (keyboard nav), `Tooltip`, `Badge`, `Kbd`, `Avatar`, `Separator`, `Panel`, `EmptyState`, `Tabs`, `Segmented`, `Spinner`, `Skeleton`, `ToastViewport`, `Logo`, `LogoMark`, `cn()`.
+Layout & data: `PageHeader`, `Breadcrumbs`, `Alert` (inline persistent message), `Stat` (KPI tile, real values only), `Progress` (quotas/usage), `DataTable` (dense table with loading/empty, mobile column hiding), `Sheet` (side drawer).
 Use these instead of hand-rolling buttons/inputs/modals. If something is missing, build a small local component in your own file and note it in your handoff so it can be promoted.
 
 ## Patterns

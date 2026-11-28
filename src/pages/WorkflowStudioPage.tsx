@@ -4,18 +4,19 @@ import {
   type Node, type Edge, type NodeChange, type EdgeChange, type Connection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Workflow, LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2 } from "lucide-react";
-import { Badge, Button, Dialog, Field, LogoMark, Select, Switch, Textarea } from "../ui";
+import { LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2, MoreHorizontal } from "lucide-react";
+import { Badge, Button, Dialog, Field, IconButton, Menu, Select, Switch, Textarea } from "../ui";
+import { OrgTopBar } from "../components/org/OrgShell";
+import { useResolvedOrgId } from "../components/org/orgApi";
 import FlowNodeView, { type FlowNodeData } from "../components/flow/FlowNodeView";
 import NodePalette, { newNode } from "../components/flow/NodePalette";
 import NodeInspector from "../components/flow/NodeInspector";
 import TestRunPanel from "../components/flow/TestRunPanel";
-import { auth } from "../firebase";
 import { FlowLibrary, MAX_VERSIONS, type StoredFlow } from "../features/flows/flowLibrary";
 import { createFlowRuntime } from "../features/flows/services";
 import { localBinding, readLocalNotes } from "../features/flows/localBinding";
 import { toNoteRef, type NoteLike } from "../features/flows/workspaceApi";
-import { isLiveAi, lazyAiClient } from "../features/flows/useFlowTriggers";
+import { lazyAiClient } from "../features/flows/useFlowTriggers";
 import { autoLayout, hasErrors, parseFlowJson, validateFlow, NODE_PORTS } from "../flow/schema";
 import { FLOW_TEMPLATES, cloneTemplateFlow } from "../flow/templates";
 import type { FlowGraph, FlowNode, NodeType, NoteRef, PortName, RunRecord, StepRecord } from "../flow/types";
@@ -63,7 +64,7 @@ const FLOW_THEME_CSS = `
 .aura-flow .react-flow__attribution a { color: inherit; }
 `;
 
-const SAMPLE: NoteRef = {
+const TEST_INPUT: NoteRef = {
   id: "sample-1",
   title: "Weekly product sync",
   content: "Attendees: Ana, Raj\n- [ ] Send the roadmap deck\n- [ ] Book the demo room\nTODO: follow up with finance about invoice #42",
@@ -87,6 +88,8 @@ type Modal = null | "templates" | "json" | "versions" | "delete" | "live";
 
 function Designer({ userEmail, activeTheme }: Props) {
   const dark = activeTheme === "dark";
+  const orgRes = useResolvedOrgId();
+  const orgId = orgRes.state === "resolved" ? orgRes.orgId : null;
   const rf = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
   const library = useMemo(() => openLibrary(userEmail), [userEmail]);
@@ -106,17 +109,12 @@ function Designer({ userEmail, activeTheme }: Props) {
   const [history, setHistory] = useState<RunRecord[]>([]);
   const [busy, setBusy] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [sample, setSample] = useState<NoteRef>(SAMPLE);
+  const [sample, setSample] = useState<NoteRef>(TEST_INPUT);
   const [sourceId, setSourceId] = useState<string>("sample");
   const [realNotes, setRealNotes] = useState<NoteRef[]>(() => readLocalNotes(localStorage, userEmail).filter((n) => !n.isTrashed).map(toNoteRef));
-  const [signedIn, setSignedIn] = useState(isLiveAi());
   const runModes = useRef(new Map<string, "real" | "sandbox">());
 
   useEffect(() => library.subscribe(() => { setStored(library.list()); setKilled(library.isKilled()); }), [library]);
-  useEffect(() => {
-    const unsub = (auth as any)?.onAuthStateChanged?.(() => setSignedIn(isLiveAi()));
-    return () => { try { unsub?.(); } catch { /* ignore */ } };
-  }, []);
   useEffect(() => {
     const refreshNotes = () => setRealNotes(readLocalNotes(localStorage, userEmail).filter((n) => !n.isTrashed).map(toNoteRef));
     window.addEventListener("storage", refreshNotes);
@@ -131,7 +129,7 @@ function Designer({ userEmail, activeTheme }: Props) {
   const runtimes = useMemo(() => {
     const ai = lazyAiClient();
     const real = createFlowRuntime({ email: userEmail, storage: localStorage, library, ai, binding: localBinding(localStorage, userEmail) });
-    let box: NoteLike[] = [{ ...SAMPLE }];
+    let box: NoteLike[] = [{ ...TEST_INPUT }];
     const sandbox = createFlowRuntime({
       email: `${userEmail}:sandbox`, storage: localStorage, library, ai, store: real.store,
       binding: { getNotes: () => box, updateNotes: (n) => { box = n; }, getReminders: () => [], updateReminders: () => undefined },
@@ -289,9 +287,8 @@ function Designer({ userEmail, activeTheme }: Props) {
   return (
     <div className="flex h-screen w-full flex-col bg-surface text-fg">
       <style>{FLOW_THEME_CSS}</style>
-      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
-        <LogoMark size={20} />
-        <Workflow size={16} className="text-fg-muted" aria-hidden />
+      <OrgTopBar orgId={orgId} />
+      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Select aria-label="Workflow" className="h-8 w-36 sm:w-44" value={entry.id} onChange={(e) => switchTo(e.target.value)}>
             {stored.map((f) => <option key={f.id} value={f.id}>{f.graph.name}</option>)}
@@ -303,26 +300,40 @@ function Designer({ userEmail, activeTheme }: Props) {
             aria-label="Workflow name"
           />
           <span className="hidden whitespace-nowrap text-[12px] text-fg-muted lg:inline">v{flow.version} · {flow.nodes.length} nodes</span>
-          {signedIn
-            ? <Badge tone="success" className="font-mono text-[10px]"><span title="Runs call the Aura AI API">LIVE AI</span></Badge>
-            : <Badge tone="warning" className="font-mono text-[10px]"><span title="Guest session: deterministic stand-in model">MOCK AI</span></Badge>}
-        </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Switch checked={entry.enabled} onChange={(on) => library.setEnabled(activeId, on)} label={automatic ? "Run automatically" : "Enabled"} disabled={!automatic} />
-          <Switch checked={killed} onChange={(on) => library.setKilled(on)} label="Pause all automation" />
           <Badge tone={errorCount ? "danger" : "success"}>
             {errorCount ? <XCircle size={12} aria-hidden /> : <CheckCircle2 size={12} aria-hidden />}
-            {errorCount ? `${errorCount} error${errorCount > 1 ? "s" : ""}` : "valid"}
+            {errorCount ? `${errorCount} error${errorCount > 1 ? "s" : ""}` : "Valid"}
           </Badge>
-          <Button className="h-10 sm:h-8" leadingIcon={<Save size={14} />} onClick={() => library.commitVersion(activeId)} disabled={errorCount > 0}>Save version</Button>
-          <Button className="h-10 sm:h-8" leadingIcon={<History size={14} />} onClick={() => setModal("versions")}>Versions</Button>
-          <Button className="h-10 sm:h-8" leadingIcon={<Copy size={14} />} onClick={() => { const d = library.duplicate(activeId); if (d) switchTo(d.id); }}>Duplicate</Button>
-          <Button className="h-10 text-danger sm:h-8" leadingIcon={<Trash2 size={14} />} onClick={() => setModal("delete")} disabled={stored.length < 2}>Delete</Button>
-          <Button className="h-10 sm:h-8" leadingIcon={<LayoutTemplate size={14} />} onClick={() => setModal("templates")}>Templates</Button>
-          <Button className="h-10 sm:h-8" leadingIcon={<Upload size={14} />} onClick={openJson}>Import / JSON</Button>
-          <Button className="h-10 sm:h-8" leadingIcon={<Download size={14} />} onClick={download}>Export</Button>
         </div>
-      </header>
+        <div className="ml-auto flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-[12px] text-fg-muted">
+            <Switch checked={entry.enabled} onChange={(on) => library.setEnabled(activeId, on)} label={automatic ? "Run automatically" : "Enabled"} disabled={!automatic} />
+            <span className="hidden sm:inline">{automatic ? "Run automatically" : "Manual trigger"}</span>
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-fg-muted">
+            <Switch checked={killed} onChange={(on) => library.setKilled(on)} label="Pause all automation" />
+            <span className="hidden sm:inline">Pause all</span>
+          </label>
+          <Button className="h-10 sm:h-8" leadingIcon={<LayoutTemplate size={14} />} onClick={() => setModal("templates")}>Templates</Button>
+          <Button variant="primary" className="h-10 sm:h-8" leadingIcon={<Save size={14} />} onClick={() => library.commitVersion(activeId)} disabled={errorCount > 0}>Save version</Button>
+          <Menu
+            align="end"
+            trigger={({ toggle, props }) => (
+              <IconButton label="More workflow actions" className="h-10 w-10 sm:h-8 sm:w-8" onClick={toggle} {...(props as any)}>
+                <MoreHorizontal size={16} />
+              </IconButton>
+            )}
+            items={[
+              { id: "versions", label: "Version history", icon: <History size={14} />, onSelect: () => setModal("versions") },
+              { id: "dup", label: "Duplicate", icon: <Copy size={14} />, onSelect: () => { const d = library.duplicate(activeId); if (d) switchTo(d.id); } },
+              { id: "json", label: "Import / edit JSON", icon: <Upload size={14} />, onSelect: openJson },
+              { id: "export", label: "Export JSON", icon: <Download size={14} />, onSelect: download },
+              "separator",
+              { id: "delete", label: "Delete workflow", icon: <Trash2 size={14} />, danger: true, disabled: stored.length < 2, onSelect: () => setModal("delete") },
+            ]}
+          />
+        </div>
+      </div>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <NodePalette onAdd={(t) => addNode(t)} />
@@ -357,7 +368,7 @@ function Designer({ userEmail, activeTheme }: Props) {
             )}
           </div>
           <TestRunPanel run={run} steps={steps} history={history} busy={busy || hasErrors(issues)} sampleNote={usingReal ? runNote : sample}
-            aiMode={signedIn ? "live" : "mock"} notes={realNotes} sourceId={usingReal ? sourceId : "sample"} onSource={setSourceId}
+            aiMode="live" notes={realNotes} sourceId={usingReal ? sourceId : "sample"} onSource={setSourceId}
             onSampleChange={setSample} onRun={doRun} onCancel={doCancel} onDecide={doDecide} onOpenRun={openRun} />
         </div>
         {sel && (
@@ -430,7 +441,7 @@ function Designer({ userEmail, activeTheme }: Props) {
         size="sm"
         footer={<Button variant="primary" onClick={() => void startRun(false)}>Run and write changes</Button>}
       >
-        <p className="text-[13px] text-fg-muted">Note: {runNote.title || "Untitled"}. {signedIn ? "AI steps call the Aura AI API." : "AI steps use the MOCK model (guest)."}</p>
+        <p className="text-[13px] text-fg-muted">Note: {runNote.title || "Untitled"}. AI steps call the Aura AI API.</p>
       </Dialog>
 
       <Dialog

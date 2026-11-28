@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Aura: local-first notes and workflows for teams">
+  <defs>
+    <linearGradient id="tile" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7a84f0"/>
+      <stop offset="1" stop-color="#4a53c9"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="#101113"/>
+  <rect x="0.5" y="0.5" width="1199" height="629" fill="none" stroke="#26282c"/>
+  <g transform="translate(96 96) scale(2.5)">
+    <rect width="32" height="32" rx="8" fill="url(#tile)"/>
+    <path d="M9 23.5 16 8l7 15.5" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <circle cx="16" cy="19" r="1.9" fill="#fff"/>
+  </g>
+  <text x="200" y="152" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="44" font-weight="600" fill="#ececef">Aura</text>
+  <text x="96" y="330" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="64" font-weight="600" fill="#ececef" letter-spacing="-1">Notes and workflows for teams.</text>
+  <text x="96" y="410" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="32" fill="#9a9ea8">Local-first Markdown. Workflows with approvals. AI only if you want it.</text>
+  <rect x="96" y="486" width="1008" height="1" fill="#26282c"/>
+  <text x="96" y="540" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="24" fill="#70747d">Offline sync · Backlinks and search · Bring your own model · SCIM, RBAC, audit log</text>
+</svg>

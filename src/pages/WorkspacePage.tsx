@@ -1,19 +1,41 @@
 import { apiFetch } from "../lib/apiClient";
 import { useNoteSync } from "../hooks/useNoteSync";
 import { useFlowTriggers } from "../features/flows/useFlowTriggers";
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, Suspense, useDeferredValue } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import NotesList from "../components/NotesList";
 import EditorArea from "../components/EditorArea";
-import AiPanel from "../components/AiPanel";
-import Dashboard from "../components/Dashboard";
-import SettingsModal from "../components/SettingsModal";
-import CommandPalette from "../components/CommandPalette";
 import TrashView from "../components/views/TrashView";
 import ArchiveView from "../components/views/ArchiveView";
-import { Avatar, Badge, Button, Dialog, EmptyState, IconButton, ToastViewport } from "../ui";
+import { Avatar, Badge, Button, Dialog, EmptyState, IconButton, Skeleton, ToastViewport } from "../ui";
 import { Drawer, MobileTabBar, SwitchingOverlay, TopBar } from "../components/shell/Shell";
+import {
+  LazyAiPanel as AiPanel,
+  LazyDashboard as Dashboard,
+  LazySettingsModal as SettingsModal,
+  LazyCommandPalette as CommandPalette,
+  LazyImportPanel as ImportPanel,
+  LazySketchDialog as SketchDialog,
+  OverlayFallback,
+  PaneSkeleton,
+  SidePanelSkeleton,
+  prefetch,
+  prefetchWhenIdle,
+  type PanelId,
+} from "../components/shell/lazyPanels";
+import ShortcutSheet from "../components/shell/ShortcutSheet";
+import FirstRunPanel from "../components/shell/FirstRunPanel";
+import { describeSync, type SyncState } from "../components/shell/SyncStatus";
+import { useStableHandlers } from "../components/shell/useStableHandlers";
+import {
+  PRIMARY_WORKSPACE_ID,
+  createInitialWorkspace,
+  createDefaultFolder,
+  withoutSeedNotes,
+  cleanSeedFolders,
+  normalizeLegacyFolder,
+} from "../components/shell/workspaceBootstrap";
 
 import { useNoteIndexes } from "../features/indexes/useNoteIndexes";
 import { useTitleRename } from "../features/indexes/useTitleRename";
@@ -25,17 +47,14 @@ import { makeNote, DEFAULT_FOLDER_ID } from "../features/noteUtils";
 import type { ImportPlan } from "../features/import/plan";
 import type { EditorExtras } from "../components/EditorArea";
 import { Note, Settings, Reminder, Activity, Workspace, WorkspaceType, Folder } from "../types";
-import { INITIAL_WORKSPACES, INITIAL_NOTES, INITIAL_REMINDERS, INITIAL_ACTIVITIES, DEFAULT_SETTINGS, getCleanInitialWorkspaces } from "../data";
+import { DEFAULT_SETTINGS } from "../data";
 import {
-  Sparkles,
-  X,
   Plus,
   ArrowLeft,
   Mic,
   PenTool,
-  Volume2,
-  Trash2,
-  Archive,
+  Keyboard,
+  Upload,
   Star,
   Share2,
   Globe,
@@ -66,7 +85,7 @@ export default function WorkspacePage({
   const navigate = useNavigate();
   const location = useLocation();
 
-  const activeWorkspaceId = wsId || "ws-aura-core";
+  const activeWorkspaceId = wsId || PRIMARY_WORKSPACE_ID;
 
   // Responsive breakpoints detection
   const [isMobile, setIsMobile] = useState(false);
@@ -268,13 +287,27 @@ export default function WorkspacePage({
   const [voiceTimer, setVoiceTimer] = useState(0); // Not using timer for active speech, but can keep for tracking active seconds
   const [voiceStatus, setVoiceStatus] = useState<"recording" | "transcribing" | "success" | "idle">("idle");
   const [transcribedText, setTranscribedText] = useState("");
-  const [isSpeechSupported, setIsSpeechSupported] = useState(true);
+  // Voice memo is offered only where the browser has real speech recognition (no simulated fallback).
+  const isSpeechSupported = useMemo(
+    () => typeof window !== "undefined" && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition),
+    [],
+  );
   const recognitionRef = useRef<any>(null);
 
-  // Drawing pad simulation states
+  // Sketch capture (InkCanvas), import dialog, shortcut sheet; lazy panels mount on first open.
   const [showDrawingPad, setShowDrawingPad] = useState(false);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isDrawing, setIsDrawing] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
+  const [mounted, setMounted] = useState<Partial<Record<PanelId, boolean>>>({});
+  useEffect(() => {
+    const open: Partial<Record<PanelId, boolean>> = { settings: isSettingsOpen, palette: isCommandPaletteOpen, ink: showDrawingPad };
+    setMounted((m) => {
+      const next = { ...m };
+      let changed = false;
+      for (const [k, v] of Object.entries(open)) if (v && !m[k as PanelId]) { next[k as PanelId] = true; changed = true; }
+      return changed ? next : m;
+    });
+  }, [isSettingsOpen, isCommandPaletteOpen, showDrawingPad]);
 
   // Toast System
   const [toasts, setToasts] = useState<{ id: string; text: string; type: "success" | "info" | "error" }[]>([]);
@@ -386,25 +419,44 @@ export default function WorkspacePage({
     };
   }, []);
 
-  // Keyboard Shortcuts Listener
+  // Keyboard Shortcuts Listener (attached once; always runs the latest closure via a ref)
+  const shortcutHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const listener = (e: KeyboardEvent) => shortcutHandlerRef.current(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+  {
+    shortcutHandlerRef.current = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
+      const isPaletteKey = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
+      const isShortcutSheetKey = (e.metaKey || e.ctrlKey) && e.key === "/";
+      if (isPaletteKey) prefetch.palette();
       if (
         target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
         target.isContentEditable
       ) {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        if (isPaletteKey) {
           e.preventDefault();
           setIsCommandPaletteOpen(prev => !prev);
+        }
+        if (isShortcutSheetKey) {
+          e.preventDefault();
+          setIsShortcutsOpen(prev => !prev);
         }
         return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      if (isPaletteKey) {
         e.preventDefault();
         setIsCommandPaletteOpen(prev => !prev);
+      }
+
+      if (isShortcutSheetKey || (e.key === "?" && !e.metaKey && !e.ctrlKey && !e.altKey)) {
+        e.preventDefault();
+        setIsShortcutsOpen(prev => !prev);
       }
 
       if (e.altKey && e.key.toLowerCase() === "n") {
@@ -414,6 +466,7 @@ export default function WorkspacePage({
 
       if (e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
+        prefetch.settings();
         setIsSettingsOpen(prev => !prev);
       }
 
@@ -456,68 +509,35 @@ export default function WorkspacePage({
         }
       }
     };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeNoteId, notes, workspaces, activeWorkspaceId]);
+  }
 
   // Initial State Loading & Resilient Dual Sync Client-Server Sync
   useEffect(() => {
     // Reset tags on load
     setActiveTag(null);
 
-    // Load local workspaces or bootstrap dynamically
-    let localWorkspaces = getCleanInitialWorkspaces(userEmail);
+    // Workspaces: stored list, or exactly one workspace built from the onboarding answers.
+    let localWorkspaces: Workspace[] = [];
     const wsStr = localStorage.getItem(`aura-workspaces-${userEmail}`);
     if (wsStr) {
       try {
-        localWorkspaces = JSON.parse(wsStr);
+        const parsed = JSON.parse(wsStr);
+        if (Array.isArray(parsed)) localWorkspaces = parsed;
       } catch (e) {
         console.error(e);
       }
-    } else {
+    }
+    if (localWorkspaces.length === 0) {
+      localWorkspaces = [createInitialWorkspace(userEmail)];
       localStorage.setItem(`aura-workspaces-${userEmail}`, JSON.stringify(localWorkspaces));
     }
-
-    // Dynamically replace hardcoded email references with active user email
-    const dynamicWorkspaces = localWorkspaces.map(ws => {
-      const sanitizedName = (userEmail && typeof userEmail === "string" && userEmail.includes("@")) ? userEmail.split("@")[0] : "user";
-      const displayName = sanitizedName.charAt(0).toUpperCase() + sanitizedName.slice(1);
-      
-      const members = (ws.members || []).map(m => {
-        if (m.email === "gutkarshlb@gmail.com" || m.email === "utkarsh.gupta@aura.io") {
-          return {
-            ...m,
-            email: userEmail,
-            name: displayName,
-            avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${displayName}`
-          };
-        }
-        return m;
-      });
-
-      const auditLogs = (ws.auditLogs || []).map(a => {
-        if (a.userEmail === "gutkarshlb@gmail.com" || a.userEmail === "utkarsh.gupta@aura.io") {
-          return {
-            ...a,
-            userEmail: userEmail
-          };
-        }
-        return a;
-      });
-
-      return {
-        ...ws,
-        members,
-        auditLogs
-      };
-    });
-
-    setWorkspaces(dynamicWorkspaces);
+    setWorkspaces(localWorkspaces);
 
     const savedActiveWs = localStorage.getItem(`aura-active-workspace-id-${userEmail}`);
-    if (savedActiveWs && !wsId) {
-      navigate(`/w/${savedActiveWs}/dashboard`);
+    const knownIds = new Set(localWorkspaces.map((w) => w.id));
+    if (!wsId || !knownIds.has(wsId)) {
+      const target = savedActiveWs && knownIds.has(savedActiveWs) ? savedActiveWs : localWorkspaces[0].id;
+      if (target !== wsId) navigate(`/w/${target}/dashboard`, { replace: true });
     }
 
     // Load local backup state
@@ -527,6 +547,21 @@ export default function WorkspacePage({
     const localSettings = localStorage.getItem(`aura-settings-${userEmail}`);
     const localFolders = localStorage.getItem(`aura-folders-backup-${userEmail}`);
 
+    let loadedNotes: Note[] = [];
+    if (localNotes) {
+      try {
+        const parsed = JSON.parse(localNotes) as Note[];
+        // Untouched sample notes from earlier builds are dropped; edited ones are the user's and stay.
+        loadedNotes = withoutSeedNotes(parsed).map(n => ({
+          ...n,
+          workspaceId: n.workspaceId || localWorkspaces[0].id,
+          folder: normalizeLegacyFolder(n.folder),
+        }));
+      } catch (e) {
+        console.error("Local notes corrupted:", e);
+      }
+    }
+
     let loadedFolders: Folder[] = [];
     if (localFolders) {
       try {
@@ -535,50 +570,14 @@ export default function WorkspacePage({
         console.error("Local folders corrupted:", e);
       }
     }
+    loadedFolders = cleanSeedFolders(loadedFolders, loadedNotes);
     if (loadedFolders.length === 0) {
-      loadedFolders = [
-        { id: "f-general", workspaceId: "ws-aura-core", name: "General", color: "#3b82f6", icon: "📁", isExpanded: true },
-        { id: "f-projects", workspaceId: "ws-aura-core", name: "Projects", color: "#10b981", icon: "🚀", isExpanded: true },
-        { id: "f-strategy", workspaceId: "ws-aura-core", name: "Strategy", color: "#f59e0b", icon: "💡", isExpanded: true }
-      ];
+      loadedFolders = [createDefaultFolder(localWorkspaces[0].id)];
     }
     setFolders(loadedFolders);
     localStorage.setItem(`aura-folders-backup-${userEmail}`, JSON.stringify(loadedFolders));
     fetchFoldersFromServer();
 
-    let loadedNotes: Note[] = [];
-    if (localNotes) {
-      try {
-        const parsed = JSON.parse(localNotes) as Note[];
-        loadedNotes = parsed.map(n => {
-          let updatedFolder = n.folder;
-          if (updatedFolder === "General") updatedFolder = "f-general";
-          else if (updatedFolder === "Projects") updatedFolder = "f-projects";
-          else if (updatedFolder === "Strategy") updatedFolder = "f-strategy";
-          return {
-            ...n,
-            workspaceId: n.workspaceId || "ws-aura-core",
-            folder: updatedFolder || "f-general"
-          };
-        });
-      } catch (e) {
-        console.error("Local notes corrupted:", e);
-      }
-    }
-
-    if (loadedNotes.length === 0) {
-      loadedNotes = INITIAL_NOTES.map(n => {
-        let updatedFolder = n.folder;
-        if (updatedFolder === "General") updatedFolder = "f-general";
-        else if (updatedFolder === "Projects") updatedFolder = "f-projects";
-        else if (updatedFolder === "Strategy") updatedFolder = "f-strategy";
-        return {
-          ...n,
-          workspaceId: n.workspaceId || "ws-aura-core",
-          folder: updatedFolder || "f-general"
-        };
-      });
-    }
     setNotes(loadedNotes);
     setNotesHydratedFor(userEmail); // same batch as setNotes: sync may start once this render commits
     localStorage.setItem(`aura-notes-backup-${userEmail}`, JSON.stringify(loadedNotes));
@@ -620,13 +619,13 @@ export default function WorkspacePage({
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      addToast("Network connection restored. Auto-synchronizing changes to cloud database...", "success");
+      addToast("Back online. Syncing changes.", "success");
       fetchNotesFromServer();
       fetchFoldersFromServer();
     };
     const handleOffline = () => {
       setIsOnline(false);
-      addToast("Network connection lost. Switched to offline cache mode.", "error");
+      addToast("You are offline. Changes are saved on this device.", "info");
     };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
@@ -635,31 +634,6 @@ export default function WorkspacePage({
       window.removeEventListener("offline", handleOffline);
     };
   }, [userEmail]);
-
-  // Periodic network checker and health ping
-  useEffect(() => {
-    const interval = setInterval(async () => {
-      if (navigator.onLine) {
-        try {
-          const res = await fetch("/api/health");
-          if (res.ok) {
-            if (!isOnline) {
-              setIsOnline(true);
-              fetchNotesFromServer();
-              fetchFoldersFromServer();
-            }
-          } else {
-            if (isOnline) setIsOnline(false);
-          }
-        } catch {
-          if (isOnline) setIsOnline(false);
-        }
-      } else {
-        if (isOnline) setIsOnline(false);
-      }
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [isOnline, userEmail]);
 
   // Welcome Note Auto-Select Effect
   useEffect(() => {
@@ -703,6 +677,12 @@ export default function WorkspacePage({
     onToast: addToast,
   });
 
+  // Warm the chunks users open next once the workspace is interactive.
+  useEffect(() => {
+    if (notesHydratedFor !== userEmail) return;
+    prefetchWhenIdle(["palette", "dashboard", "settings"]);
+  }, [notesHydratedFor, userEmail]);
+
   // Keep the offline cache equal to the in-memory list, including notes merged in by sync.
   useEffect(() => {
     if (notesHydratedFor !== userEmail) return;
@@ -725,11 +705,39 @@ export default function WorkspacePage({
     void noteSync.syncNow();
   };
 
+  // The sync hook diffs `notes` and schedules its own upload, and the offline cache is written by the
+  // debounced effect above, so a mutation is just a state update (no per-keystroke JSON.stringify).
   const handleUpdateNotesAndSync = (newNotes: Note[]) => {
     setNotes(newNotes);
-    localStorage.setItem(`aura-notes-backup-${userEmail}`, JSON.stringify(newNotes));
-    syncNotesToServer(newNotes);
   };
+
+  // Flush the offline cache synchronously when the page is hidden or closed (debounce may be pending).
+  const notesForFlushRef = useRef(notes);
+  notesForFlushRef.current = notes;
+  useEffect(() => {
+    const flush = () => {
+      if (notesHydratedFor !== userEmail) return;
+      try {
+        localStorage.setItem(`aura-notes-backup-${userEmail}`, JSON.stringify(notesForFlushRef.current));
+      } catch { /* quota: IndexedDB sync storage still has the changes */ }
+    };
+    const onVis = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [notesHydratedFor, userEmail]);
+
+  // Sample notes that come back from the server (accounts created by older builds) are removed once,
+  // after the first completed sync; the removal is pushed like any other delete.
+  const seedPurgeDoneRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (notesHydratedFor !== userEmail || noteSync.status !== "idle" || seedPurgeDoneRef.current === userEmail) return;
+    seedPurgeDoneRef.current = userEmail;
+    setNotes((cur) => withoutSeedNotes(cur));
+  }, [noteSync.status, notesHydratedFor, userEmail]);
 
   // Workflow triggers (note.created/updated/tagged, schedules): enabled flows run while the app is open.
   useFlowTriggers({
@@ -912,11 +920,11 @@ export default function WorkspacePage({
   const handleSelectWorkspace = (id: string) => {
     if (id === activeWorkspaceId) return;
 
-    setIsTransitioning(true);
     setLastOpenedNotes(prev => ({ ...prev, [activeWorkspaceId]: activeNoteId }));
     setLastOpenedFolders(prev => ({ ...prev, [activeWorkspaceId]: activeFolder }));
 
-    setTimeout(() => {
+    // Switching is a local route change; no artificial delay or overlay.
+    {
       localStorage.setItem(`aura-active-workspace-id-${userEmail}`, id);
 
       const nextNoteId = isMobile ? null : (lastOpenedNotes[id] || null);
@@ -969,13 +977,9 @@ export default function WorkspacePage({
       setActiveTag(null);
 
       const targetWorkspace = workspaces.find(w => w.id === id);
-      if (targetWorkspace) {
-        setTheme(targetWorkspace.settings?.theme || "light");
-      }
 
-      setIsTransitioning(false);
-      addToast(`Switched to: ${targetWorkspace?.name || id}`, "info");
-    }, 250);
+      addToast(`Switched to ${targetWorkspace?.name || "workspace"}`, "info");
+    }
   };
 
   const handleCreateWorkspace = (name: string, type: WorkspaceType, icon: string) => {
@@ -1262,8 +1266,6 @@ export default function WorkspacePage({
         setNotes((currentNotes) => {
           if (currentNotes.length === 0) return currentNotes;
           const updated = currentNotes.map((n, idx) => idx === 0 ? { ...n, folder: folderId } : n);
-          syncNotesToServer(updated);
-          localStorage.setItem(`aura-notes-${userEmail}`, JSON.stringify(updated));
           return updated;
         });
       }
@@ -1306,8 +1308,8 @@ export default function WorkspacePage({
     setActiveNoteId(newNoteId);
     setActiveFolder("All Notes");
     setActiveTag(null);
-    addToast(`Generated template: ${title}`, "success");
-    addActivity(`Generated template: ${title}`, "create");
+    addToast(`Created "${title}"`, "success");
+    addActivity(`Created note: ${title}`, "create");
 
     if (isMobile) {
       setMobileTab("notes");
@@ -1413,6 +1415,7 @@ export default function WorkspacePage({
     onError: (m) => addToast(m, "error"),
   });
   const workspaceNotesForEditor = useMemo(() => notes.filter((n) => n.workspaceId === activeWorkspaceId), [notes, activeWorkspaceId]);
+  const deferredEditorNotes = useDeferredValue(workspaceNotesForEditor);
 
   const prevActiveNoteIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -1449,9 +1452,12 @@ export default function WorkspacePage({
     return folders.filter(f => f.workspaceId === activeWorkspaceId);
   }, [folders, activeWorkspaceId]);
 
-  const tagsList = useMemo(() => {
-    return Array.from(new Set(["Draft", "Onboarding", "Guides", "Enterprise", ...workspaceNotes.flatMap((n) => n.tags).filter(Boolean)]));
-  }, [workspaceNotes]);
+  // Keyed on the joined tag set so the array keeps its identity while only note bodies change.
+  const tagsKey = useMemo(
+    () => Array.from(new Set(workspaceNotes.flatMap((n) => n.tags || []).filter(Boolean))).join("\u0000"),
+    [workspaceNotes],
+  );
+  const tagsList = useMemo(() => (tagsKey ? tagsKey.split("\u0000") : []), [tagsKey]);
 
   const workspaceReminders = useMemo(() => {
     return reminders.filter((r) => r.workspaceId === activeWorkspaceId);
@@ -1508,16 +1514,10 @@ export default function WorkspacePage({
 
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      setIsSpeechSupported(false);
-      setTranscribedText("Web Speech API is not supported in this browser. Fallback simulated: We are finalizing the aura offline first replication and design specs.");
-      // Start a simulated timer to increase seconds
-      timerInterval = setInterval(() => {
-        setVoiceTimer((t) => t + 1);
-      }, 1000);
+      setTranscribedText("Speech recognition is not available in this browser.");
       return;
     }
 
-    setIsSpeechSupported(true);
     let rec: any;
     try {
       rec = new SpeechRecognition();
@@ -1579,121 +1579,39 @@ export default function WorkspacePage({
     };
   }, [showVoiceRecorder]);
 
-  useEffect(() => {
-    if (showDrawingPad && canvasRef.current) {
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.strokeStyle = activeTheme === "dark" ? "#818cf8" : "#3b82f6";
-        ctx.lineWidth = 3;
-        ctx.lineCap = "round";
-      }
-    }
-  }, [showDrawingPad, activeTheme]);
-
-  const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
-    if (!canvasRef.current) return;
-    setIsDrawing(true);
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    let clientX, clientY;
-    if ("touches" in e) {
-      if (e.touches.length === 0) return;
-      clientX = e.touches[0].clientX;
-      clientY = e.touches[0].clientY;
+  const handleSaveSketch = (dataUrl: string) => {
+    const block = `\n\n![Sketch](${dataUrl})\n`;
+    if (activeNoteId && activeNote && !activeNote.isLocked) {
+      handleUpdateActiveNote({ ...activeNote, content: `${activeNote.content || ""}${block}`, updatedAt: new Date().toISOString() });
+      addToast("Sketch added to the note", "success");
     } else {
-      clientX = e.clientX;
-      clientY = e.clientY;
+      handleNewNoteWithContent("Sketch", block.trimStart(), DEFAULT_FOLDER_ID, []);
     }
-
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-  };
-
-  const stopDrawing = () => {
-    setIsDrawing(false);
-  };
-
-  const draw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || !canvasRef.current) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const rect = canvas.getBoundingClientRect();
-    let clientX, clientY;
-    if ("touches" in e) {
-      if (e.touches.length === 0) return;
-      clientX = e.touches[0].clientX;
-      clientY = e.touches[0].clientY;
-    } else {
-      clientX = e.clientX;
-      clientY = e.clientY;
-    }
-
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
-
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-  };
-
-  const handleSaveDrawing = () => {
-    if (!canvasRef.current) return;
-    const dataUrl = canvasRef.current.toDataURL();
-    
-    if (activeNoteId && activeNote) {
-      const updatedContent = `${activeNote.content || ""}\n\n![Aura Sketch signature](${dataUrl})\n`;
-      handleUpdateActiveNote({
-        ...activeNote,
-        content: updatedContent,
-        updatedAt: new Date().toISOString()
-      });
-      addToast("Sketch appended to current note!", "success");
-    } else {
-      handleNewNoteWithContent(
-        "🎨 Quick Drawing Scratchpad",
-        `# 🎨 Quick Drawing Scratchpad\n\nThis document is a visual container for your drawn strategy doodles or signatures.\n\n![Aura Sketch signature](${dataUrl})\n\nFeel free to write descriptions or annotations below this block.`,
-        "General",
-        ["Doodle", "Drawing"]
-      );
-      addToast("Sketch saved to new note!", "success");
-    }
-    
     setShowDrawingPad(false);
   };
 
   const handleSaveVoiceNote = () => {
     const text = transcribedText.trim();
-    if (!text || text === "Requesting microphone permission..." || text.startsWith("Listening...")) {
-      addToast("No speech transcribed yet!", "error");
+    if (!text || text === "Requesting microphone permission..." || text.startsWith("Listening...") || text.startsWith("Speech recognition is not") || text.startsWith("Microphone access") || text.startsWith("Error:")) {
+      addToast("Nothing has been transcribed yet", "error");
       return;
     }
 
     if (activeNoteId && activeNote) {
-      const updatedContent = `${activeNote.content || ""}\n\n🎙️ **Voice dictation transcript** (${voiceTimer}s):\n> ${text}\n`;
+      const updatedContent = `${activeNote.content || ""}\n\n**Voice note** (${voiceTimer}s)\n> ${text}\n`;
       handleUpdateActiveNote({
         ...activeNote,
         content: updatedContent,
         updatedAt: new Date().toISOString()
       });
-      addToast("Transcription appended to current note!", "success");
+      addToast("Transcript added to the note", "success");
     } else {
       handleNewNoteWithContent(
-        "🎙️ Voice Notes Strategy Minutes",
-        `# 🎙️ Voice Notes Strategy Minutes\n\n- **Date**: ${new Date().toLocaleDateString()}\n- **Duration**: ${voiceTimer} seconds\n- **Format**: Browser Web Speech API\n\n## 📝 Transcribed Synopsis:\n"${text}"\n\nFeel free to write descriptions or annotations below this block.`,
-        "General",
-        ["Draft", "AI Transcribe"]
+        `Voice note ${new Date().toLocaleDateString()}`,
+        `${text}\n`,
+        DEFAULT_FOLDER_ID,
+        []
       );
-      addToast("Voice note saved to new note!", "success");
     }
     
     setShowVoiceRecorder(false);
@@ -1701,23 +1619,19 @@ export default function WorkspacePage({
     setTranscribedText("");
   };
 
-  const sidebarProps = {
-    notes: allWorkspaceNotes,
-    folders: workspaceFolders,
-    tags: tagsList,
-    activeFolder,
+  // ---- Render isolation ----
+  // Typing in the editor replaces `notes` on every keystroke. Navigation panes get stable handler
+  // identities (useStableHandlers) and a deferred copy of the notes, so React renders the editor
+  // first and refreshes the sidebar/list in an interruptible background pass. Both are React.memo.
+  const h = useStableHandlers({
     setActiveFolder,
-    activeTag,
-    setActiveTag,
-    onNewNote: handleNewNote,
-    activeNoteId,
+    setActiveTag: (t: string | null) => setActiveTag(t),
+    onNewNote: () => handleNewNote(),
     setActiveNoteId,
-    onOpenSettings: () => setIsSettingsOpen(true),
-    onOpenCommandPalette: () => setIsCommandPaletteOpen(true),
-    theme: activeTheme,
-    currentUserEmail: userEmail,
-    workspaces,
-    activeWorkspaceId,
+    onOpenSettings: () => { prefetch.settings(); setIsSettingsOpen(true); },
+    onOpenCommandPalette: () => { prefetch.palette(); setIsCommandPaletteOpen(true); },
+    onOpenShortcuts: () => setIsShortcutsOpen(true),
+    onPrefetch: (id: PanelId) => prefetch[id](),
     setActiveWorkspaceId: handleSelectWorkspace,
     onCreateWorkspace: handleCreateWorkspace,
     onDeleteWorkspace: handleDeleteWorkspace,
@@ -1732,11 +1646,65 @@ export default function WorkspacePage({
     onToggleFavoriteNote: handleToggleFavoriteNote,
     onToggleArchiveNote: handleToggleArchiveNote,
     onDeleteNote: handleDeleteNote,
-    onSignOut,
-    isOnline,
-    smartFolders,
+    onSignOut: () => onSignOut(),
     onSaveSmartFolder: handleSaveSmartFolder,
     onDeleteSmartFolder: handleDeleteSmartFolder,
+    onBulkDeleteNotes: handleBulkDeleteNotes,
+    onBulkArchiveNotes: handleBulkArchiveNotes,
+    onBulkFavoriteNotes: handleBulkFavoriteNotes,
+    onBulkDeletePermanently: handleBulkDeletePermanently,
+    onBulkRestoreNotes: handleBulkRestoreNotes,
+    onEmptyTrash: handleEmptyTrash,
+    onTogglePinNote: handleTogglePinNote,
+    onRetrySync: () => { void fetchNotesFromServer(); void fetchFoldersFromServer(); },
+    noop: () => {},
+  });
+  const deferredWorkspaceNotes = useDeferredValue(allWorkspaceNotes);
+
+  const syncState = useMemo<SyncState>(
+    () => ({ status: noteSync.status, pending: noteSync.pending, online: isOnline, onRetry: h.onRetrySync }),
+    [noteSync.status, noteSync.pending, isOnline, h],
+  );
+
+  const sidebarProps = {
+    notes: deferredWorkspaceNotes,
+    folders: workspaceFolders,
+    tags: tagsList,
+    activeFolder,
+    setActiveFolder: h.setActiveFolder,
+    activeTag,
+    setActiveTag: h.setActiveTag,
+    onNewNote: h.onNewNote,
+    activeNoteId,
+    setActiveNoteId: h.setActiveNoteId,
+    onOpenSettings: h.onOpenSettings,
+    onOpenCommandPalette: h.onOpenCommandPalette,
+    onOpenShortcuts: h.onOpenShortcuts,
+    onPrefetch: h.onPrefetch,
+    theme: activeTheme,
+    currentUserEmail: userEmail,
+    workspaces,
+    activeWorkspaceId,
+    setActiveWorkspaceId: h.setActiveWorkspaceId,
+    onCreateWorkspace: h.onCreateWorkspace,
+    onDeleteWorkspace: h.onDeleteWorkspace,
+    onTogglePinWorkspace: h.onTogglePinWorkspace,
+    onToggleFavoriteWorkspace: h.onToggleFavoriteWorkspace,
+    onNewFolder: h.onNewFolder,
+    onRenameFolder: h.onRenameFolder,
+    onDeleteFolder: h.onDeleteFolder,
+    onMoveFolder: h.onMoveFolder,
+    onUpdateFolderExpanded: h.onUpdateFolderExpanded,
+    onMoveNotesToFolder: h.onMoveNotesToFolder,
+    onToggleFavoriteNote: h.onToggleFavoriteNote,
+    onToggleArchiveNote: h.onToggleArchiveNote,
+    onDeleteNote: h.onDeleteNote,
+    onSignOut: h.onSignOut,
+    isOnline,
+    syncState,
+    smartFolders,
+    onSaveSmartFolder: h.onSaveSmartFolder,
+    onDeleteSmartFolder: h.onDeleteSmartFolder,
   };
 
   const cancelVoiceNote = () => {
@@ -1745,7 +1713,24 @@ export default function WorkspacePage({
     setTranscribedText("");
   };
 
-  const dashboardEl = (onPick: (id: string) => void) => (
+  const hasAnyNotes = allWorkspaceNotes.length > 0;
+  const showFirstRun = notesHydratedFor === userEmail && !hasAnyNotes;
+  const activeWorkspaceName = workspaces.find((w) => w.id === activeWorkspaceId)?.name || "Workspace";
+  const activeWorkspaceObj = workspaces.find((w) => w.id === activeWorkspaceId);
+  const activeWorkspaceMeta = activeWorkspaceObj ? { id: activeWorkspaceObj.id, name: activeWorkspaceObj.name, role: activeWorkspaceObj.role } : undefined;
+  const openImport = () => { prefetch.importer(); setIsImportOpen(true); };
+  const firstRunEl = (
+    <FirstRunPanel
+      workspaceName={activeWorkspaceName}
+      onCreateNote={handleNewNote}
+      onImport={openImport}
+      onInvite={() => navigate("/org/org-aura-main/admin")}
+      onPrefetchImport={prefetch.importer}
+    />
+  );
+
+  const dashboardEl = (onPick: (id: string) => void) => showFirstRun ? firstRunEl : (
+    <Suspense fallback={<PaneSkeleton label="Loading dashboard" />}>
     <Dashboard
       notes={workspaceNotes}
       setActiveNoteId={(id) => {
@@ -1771,7 +1756,12 @@ export default function WorkspacePage({
       onDuplicateNote={handleDuplicateNote}
       onDeleteNote={handleDeleteNote}
       currentUserEmail={userEmail}
+      syncStatus={noteSync.status}
+      pendingChanges={noteSync.pending}
+      onOpenImport={openImport}
+      onStartWorkflow={() => navigate("/org/org-aura-main/workflows")}
     />
+    </Suspense>
   );
 
   const notesListEl = (width?: number) => (
@@ -1779,26 +1769,27 @@ export default function WorkspacePage({
       indexes={indexes}
       smartFolders={smartFolders}
       activeWorkspaceId={activeWorkspaceId}
-      notes={allWorkspaceNotes}
+      notes={deferredWorkspaceNotes}
       folders={workspaceFolders}
       activeNoteId={activeNoteId}
-      setActiveNoteId={setActiveNoteId}
+      setActiveNoteId={h.setActiveNoteId}
       activeFolder={activeFolder}
       activeTag={activeTag}
-      setActiveTag={setActiveTag}
-      onNewNote={handleNewNote}
+      setActiveTag={h.setActiveTag}
+      onNewNote={h.onNewNote}
       theme={activeTheme}
-      onBulkMoveNotes={handleMoveNotesToFolder}
-      onBulkDeleteNotes={handleBulkDeleteNotes}
-      onBulkArchiveNotes={handleBulkArchiveNotes}
-      onBulkFavoriteNotes={handleBulkFavoriteNotes}
-      onBulkDeletePermanently={handleBulkDeletePermanently}
-      onBulkRestoreNotes={handleBulkRestoreNotes}
-      onEmptyTrash={handleEmptyTrash}
+      onBulkMoveNotes={h.onMoveNotesToFolder}
+      onBulkDeleteNotes={h.onBulkDeleteNotes}
+      onBulkArchiveNotes={h.onBulkArchiveNotes}
+      onBulkFavoriteNotes={h.onBulkFavoriteNotes}
+      onBulkDeletePermanently={h.onBulkDeletePermanently}
+      onBulkRestoreNotes={h.onBulkRestoreNotes}
+      onEmptyTrash={h.onEmptyTrash}
       width={width}
-      onTogglePinNote={handleTogglePinNote}
-      onToggleFavoriteNote={handleToggleFavoriteNote}
-      onDeleteNote={handleDeleteNote}
+      onTogglePinNote={h.onTogglePinNote}
+      onToggleFavoriteNote={h.onToggleFavoriteNote}
+      onDeleteNote={h.onDeleteNote}
+      loading={notesHydratedFor !== userEmail}
     />
   );
 
@@ -1824,15 +1815,18 @@ export default function WorkspacePage({
       settings={settings}
       extras={{
         indexes,
-        workspaceNotes: workspaceNotesForEditor,
+        workspaceNotes: deferredEditorNotes,
         openNote: openNoteById,
         createNoteWithTitle,
         onBack: isMobile ? () => setActiveNoteId(null) : undefined,
+        syncState,
+        onOpenSketch: () => { prefetch.ink(); setShowDrawingPad(true); },
       } satisfies EditorExtras}
     />
   );
 
   const aiPanelEl = (onClose: () => void, onSelectNote: (id: string) => void) => (
+    <Suspense fallback={<SidePanelSkeleton />}>
     <AiPanel
       note={activeNote}
       onUpdateNote={handleUpdateActiveNote}
@@ -1853,6 +1847,7 @@ export default function WorkspacePage({
       onSelectNote={onSelectNote}
       onNavigateToAgentStudio={() => navigate("/org/org-aura-main/agents")}
     />
+    </Suspense>
   );
 
   const emptyPaneMeta: Record<string, { icon: React.ReactNode; title: string; description: string }> = {
@@ -1968,6 +1963,28 @@ export default function WorkspacePage({
                     >
                       Settings
                     </Button>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      className="!justify-start"
+                      leadingIcon={<Upload size={16} />}
+                      onClick={openImport}
+                    >
+                      Import notes
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      className="!justify-start"
+                      leadingIcon={<Keyboard size={16} />}
+                      onClick={() => setIsShortcutsOpen(true)}
+                    >
+                      Keyboard shortcuts
+                    </Button>
+                    <div className="rounded-lg border border-line bg-panel px-3 py-2 text-[13px] text-fg-muted" role="status">
+                      {describeSync(syncState).label}
+                      <span className="block text-[12px] text-fg-subtle">{describeSync(syncState).detail}</span>
+                    </div>
                     <Button variant="danger" size="lg" onClick={onSignOut}>
                       Sign out
                     </Button>
@@ -2069,6 +2086,8 @@ export default function WorkspacePage({
                   <TrashView hasNotes={allWorkspaceNotes.some((n) => n.isTrashed)} onEmptyTrash={handleEmptyTrash} />
                 ) : activeFolder === "Archive" ? (
                   <ArchiveView />
+                ) : showFirstRun ? (
+                  firstRunEl
                 ) : (
                   <div className="flex h-full flex-1 select-none items-center justify-center bg-surface">
                     <EmptyState
@@ -2112,41 +2131,57 @@ export default function WorkspacePage({
               setIsFabOpen(false);
             }}
           >
-            New text note
+            New note
           </Button>
-          <Button
-            variant="secondary"
-            size="lg"
-            className="!justify-start"
-            leadingIcon={<Mic size={16} />}
-            onClick={() => {
-              setShowVoiceRecorder(true);
-              setIsFabOpen(false);
-            }}
-          >
-            Voice memo (AI transcribe)
-          </Button>
+          {isSpeechSupported && (
+            <Button
+              variant="secondary"
+              size="lg"
+              className="!justify-start"
+              leadingIcon={<Mic size={16} />}
+              onClick={() => {
+                setShowVoiceRecorder(true);
+                setIsFabOpen(false);
+              }}
+            >
+              Voice note (speech to text)
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="lg"
             className="!justify-start"
             leadingIcon={<PenTool size={16} />}
+            onMouseEnter={prefetch.ink}
             onClick={() => {
+              prefetch.ink();
               setShowDrawingPad(true);
               setIsFabOpen(false);
             }}
           >
-            Quick sketch pad
+            Sketch
+          </Button>
+          <Button
+            variant="secondary"
+            size="lg"
+            className="!justify-start"
+            leadingIcon={<Upload size={16} />}
+            onClick={() => {
+              openImport();
+              setIsFabOpen(false);
+            }}
+          >
+            Import notes
           </Button>
         </div>
       </Dialog>
 
-      {/* Voice recorder / speech-to-text */}
+      {/* Voice note / speech-to-text (only offered when the browser supports it) */}
       <Dialog
         open={showVoiceRecorder}
         onClose={cancelVoiceNote}
-        title="Voice memo"
-        description="Live browser speech-to-text. Speak and the transcript appears below."
+        title="Voice note"
+        description="Speech is transcribed by your browser. The transcript appears below."
         size="sm"
         footer={
           <>
@@ -2154,7 +2189,7 @@ export default function WorkspacePage({
               Cancel
             </Button>
             <Button variant="primary" onClick={handleSaveVoiceNote}>
-              Save to note
+              {activeNote ? "Add to note" : "Save as note"}
             </Button>
           </>
         }
@@ -2174,117 +2209,126 @@ export default function WorkspacePage({
         </div>
       </Dialog>
 
-      {/* Drawing scratchpad */}
+      {/* Sketch (InkCanvas), loaded on first use */}
+      {(showDrawingPad || mounted.ink) && (
+        <Suspense fallback={<OverlayFallback />}>
+          <SketchDialog open={showDrawingPad} onClose={() => setShowDrawingPad(false)} onSave={handleSaveSketch} />
+        </Suspense>
+      )}
+
+      {/* Import (lazy) */}
       <Dialog
-        open={showDrawingPad}
-        onClose={() => setShowDrawingPad(false)}
-        title="Quick sketch"
-        description="Doodle layouts or mockups with mouse or touch."
-        size="sm"
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                const canvas = canvasRef.current;
-                const ctx = canvas?.getContext("2d");
-                if (canvas && ctx) {
-                  ctx.clearRect(0, 0, canvas.width, canvas.height);
-                }
-              }}
-            >
-              Clear
-            </Button>
-            <Button variant="primary" onClick={handleSaveDrawing}>
-              Save sketch to note
-            </Button>
-          </>
-        }
+        open={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        title="Import notes"
+        description="Imported notes are added to this workspace."
+        size="lg"
       >
-        <canvas
-          ref={canvasRef}
-          width={360}
-          height={180}
-          aria-label="Sketch canvas"
-          onMouseDown={startDrawing}
-          onMouseUp={stopDrawing}
-          onMouseLeave={stopDrawing}
-          onMouseMove={draw}
-          onTouchStart={startDrawing}
-          onTouchEnd={stopDrawing}
-          onTouchMove={draw}
-          className="h-[180px] w-full cursor-crosshair touch-none rounded-lg border border-dashed border-line-strong bg-panel outline-none"
-        ></canvas>
+        {isImportOpen && (
+          <Suspense
+            fallback={
+              <div className="flex flex-col gap-2" role="status" aria-busy="true" aria-label="Loading importer">
+                <Skeleton className="h-9" />
+                <Skeleton className="h-24" />
+              </div>
+            }
+          >
+            <ImportPanel
+              workspaceId={activeWorkspaceId}
+              folders={workspaceFolders}
+              onImport={(plan) => {
+                handleImportPlan(plan);
+                setIsImportOpen(false);
+              }}
+            />
+          </Suspense>
+        )}
       </Dialog>
 
-      {/* Settings dialog */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        settings={settings}
-        onUpdateSettings={(updated) => {
-          setSettings(updated);
-          localStorage.setItem(`aura-settings-${userEmail}`, JSON.stringify(updated));
-        }}
-        theme={theme}
-        setTheme={setTheme}
-        currentUserEmail={userEmail}
-        notes={notes}
-        importContext={{ workspaceId: activeWorkspaceId, folders: workspaceFolders, onImport: handleImportPlan }}
-        onForceSync={async () => {
-          await fetchNotesFromServer();
-          await fetchFoldersFromServer();
-        }}
-        onClearCache={async () => {
-          // Push any pending edits first; abort (keeping local data) if that is not possible.
-          const ok = await noteSync.resetAndPull();
-          if (!ok) {
-            addToast("Could not upload pending changes, so the local cache was kept.", "error");
-            return;
-          }
-          localStorage.removeItem(`aura-folders-backup-${userEmail}`);
-          localStorage.setItem(`aura-last-sync-folders-${userEmail}`, "0");
+      <ShortcutSheet open={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
 
-          const responseFolders = await apiFetch("/api/folders", {
-            headers: { "X-User-Email": userEmail }
-          });
-          const dataFolders = await responseFolders.json();
-          if (responseFolders.ok && dataFolders.folders) {
-            setFolders(dataFolders.folders);
-            localStorage.setItem(`aura-folders-backup-${userEmail}`, JSON.stringify(dataFolders.folders));
-          }
-        }}
-      />
+      {/* Settings dialog (lazy; stays mounted after first open so reopening is instant) */}
+      {(isSettingsOpen || mounted.settings) && (
+        <Suspense fallback={isSettingsOpen ? <OverlayFallback /> : null}>
+          <SettingsModal
+            isOpen={isSettingsOpen}
+            onClose={() => setIsSettingsOpen(false)}
+            settings={settings}
+            onUpdateSettings={(updated) => {
+              setSettings(updated);
+              localStorage.setItem(`aura-settings-${userEmail}`, JSON.stringify(updated));
+            }}
+            theme={theme}
+            setTheme={setTheme}
+            currentUserEmail={userEmail}
+            notes={notes}
+            importContext={{ workspaceId: activeWorkspaceId, folders: workspaceFolders, onImport: handleImportPlan }}
+            onSignOut={onSignOut}
+            syncStatus={noteSync.status}
+            pendingChanges={noteSync.pending}
+            workspace={activeWorkspaceMeta}
+            onForceSync={async () => {
+              await fetchNotesFromServer();
+              await fetchFoldersFromServer();
+            }}
+            onClearCache={async () => {
+              // Push any pending edits first; abort (keeping local data) if that is not possible.
+              const ok = await noteSync.resetAndPull();
+              if (!ok) {
+                addToast("Could not upload pending changes, so the local cache was kept.", "error");
+                return;
+              }
+              localStorage.removeItem(`aura-folders-backup-${userEmail}`);
+              localStorage.setItem(`aura-last-sync-folders-${userEmail}`, "0");
 
-      {/* Command palette */}
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onNewNote={handleNewNote}
-        onDeleteNote={handleDeleteActiveNote}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenAi={() => {
-          setIsAiPanelOpen(true);
-          if (isMobile) {
-            setMobileTab("ai");
-          }
-        }}
-        theme={activeTheme}
-        setTheme={setTheme}
-        folders={workspaceFolders.map(f => f.name)}
-        setActiveFolder={setActiveFolder}
-        setActiveNoteId={(id) => {
-          setActiveNoteId(id);
-          if (isMobile) {
-            setMobileTab("notes");
-          }
-        }}
-        notes={notes}
-        activeWorkspaceId={activeWorkspaceId}
-        workspaces={workspaces}
-        onSelectWorkspace={handleSelectWorkspace}
-        indexes={indexes}
-      />
+              const responseFolders = await apiFetch("/api/folders", {
+                headers: { "X-User-Email": userEmail }
+              });
+              const dataFolders = await responseFolders.json();
+              if (responseFolders.ok && dataFolders.folders) {
+                setFolders(dataFolders.folders);
+                localStorage.setItem(`aura-folders-backup-${userEmail}`, JSON.stringify(dataFolders.folders));
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Command palette (lazy; stays mounted after first open) */}
+      {(isCommandPaletteOpen || mounted.palette) && (
+        <Suspense fallback={isCommandPaletteOpen ? <OverlayFallback /> : null}>
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onNewNote={handleNewNote}
+            onDeleteNote={handleDeleteActiveNote}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenAi={() => {
+              setIsAiPanelOpen(true);
+              if (isMobile) {
+                setMobileTab("ai");
+              }
+            }}
+            theme={activeTheme}
+            setTheme={setTheme}
+            folders={workspaceFolders.map(f => ({ id: f.id, name: f.name }))}
+            setActiveFolder={setActiveFolder}
+            setActiveNoteId={(id) => {
+              setActiveNoteId(id);
+              if (isMobile) {
+                setMobileTab("notes");
+              }
+            }}
+            notes={notes}
+            activeWorkspaceId={activeWorkspaceId}
+            workspaces={workspaces}
+            onSelectWorkspace={handleSelectWorkspace}
+            indexes={indexes}
+            onOpenShortcuts={() => setIsShortcutsOpen(true)}
+            onImportNotes={openImport}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

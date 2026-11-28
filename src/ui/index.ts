@@ -7,3 +7,8 @@ export type { MenuItem, MenuEntry } from "./Overlay";
 export { Spinner, Skeleton, Badge, Kbd, Avatar, Separator, Panel, EmptyState, Tabs, Segmented, ToastViewport } from "./Display";
 export type { BadgeTone, TabItem, ToastItem, ToastTone } from "./Display";
 export { Logo, LogoMark } from "./Logo";
+export { PageHeader, Breadcrumbs, Alert, Stat, Progress, DataTable, Sheet } from "./Layout";
+export type { Crumb, AlertTone, Column } from "./Layout";
+export { AURA_MODES, getAuraMode, setAuraMode, applyAuraMode, useAuraMode } from "./theme";
+export type { AuraMode, AuraModeId } from "./theme";
+export { AuraModePicker } from "./AuraModePicker";

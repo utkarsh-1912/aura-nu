@@ -18,9 +18,8 @@ interface Options<T extends { id: string; updatedAt?: string }> {
  * on reconnect (via syncNow) and on a slow interval.
  */
 export function useNoteSync<T extends { id: string; updatedAt?: string }>({ userEmail, enabled: enabledProp, notes, setNotes, onToast }: Options<T>) {
-  // Guest/demo sessions have no Firebase identity, so the server (which requires a verified token
-  // whenever Firebase is configured) would answer 401. They stay local-only.
-  const canReachServer = !isFirebaseConfigured || !!auth?.currentUser;
+  // Only a signed-in Firebase user can sync; without one the server would answer 401, so stay local.
+  const canReachServer = isFirebaseConfigured && !!auth?.currentUser;
   const enabled = enabledProp && canReachServer;
   const notesRef = useRef(notes);
   notesRef.current = notes;
