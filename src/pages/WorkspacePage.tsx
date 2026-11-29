@@ -17,6 +17,7 @@ import {
   LazyCommandPalette as CommandPalette,
   LazyImportPanel as ImportPanel,
   LazySketchDialog as SketchDialog,
+  LazyBoardView as BoardView,
   OverlayFallback,
   PaneSkeleton,
   SidePanelSkeleton,
@@ -44,6 +45,11 @@ import { useLaunchIntents } from "../features/pwa/useLaunchIntents";
 import { applyShare, quickNoteTitle, type SharePayload } from "../features/pwa/shareTarget";
 import { useDesktopBridge } from "../features/desktop/useDesktopBridge";
 import { makeNote, DEFAULT_FOLDER_ID } from "../features/noteUtils";
+import { dueReminders, firstName, isBoardScope, pushRecent, resolveRecent, RECENT_STORE_LIMIT } from "../features/board/boardModel";
+import type { BoardViewMode } from "../features/board/BoardView";
+import NotificationsSheet from "../features/board/NotificationsSheet";
+import { auth } from "../firebase";
+import type { MenuEntry } from "../ui";
 import type { ImportPlan } from "../features/import/plan";
 import type { EditorExtras } from "../components/EditorArea";
 import { Note, Settings, Reminder, Activity, Workspace, WorkspaceType, Folder } from "../types";
@@ -63,8 +69,13 @@ import {
   Settings as SettingsIcon,
   Home,
   Menu,
-  Search
+  Search,
+  ChevronLeft,
+  LayoutDashboard,
 } from "lucide-react";
+
+/** Floating panel chrome on the canvas (desktop + tablet). */
+const PANEL = "min-h-0 overflow-hidden rounded-2xl border border-line bg-panel shadow-panel";
 
 interface WorkspacePageProps {
   userEmail: string;
@@ -101,6 +112,19 @@ export default function WorkspacePage({
   const [notesHydratedFor, setNotesHydratedFor] = useState<string | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [activeTag, setActiveTag] = useState<string | null>(null);
+
+  // Board (cards) vs list (notes list + editor) home, remembered per user.
+  const boardViewKey = `aura-board-view-${userEmail}`;
+  const readBoardView = (): BoardViewMode => {
+    try { return localStorage.getItem(boardViewKey) === "list" ? "list" : "board"; } catch { return "board"; }
+  };
+  const [viewMode, setViewModeState] = useState<BoardViewMode>(readBoardView);
+  useEffect(() => { setViewModeState(readBoardView()); }, [userEmail]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setViewMode = (v: BoardViewMode) => {
+    setViewModeState(v);
+    try { localStorage.setItem(boardViewKey, v); } catch { /* storage unavailable */ }
+  };
+  const boardActive = viewMode === "board";
 
   // Derived state from URL path
   const { activeFolder, activeNoteId } = useMemo(() => {
@@ -178,7 +202,8 @@ export default function WorkspacePage({
       return note.folder === folderId && !note.isTrashed && !note.isArchived;
     });
 
-    const firstNoteId = (isMobile || filteredNotes.length === 0) ? null : filteredNotes[0].id;
+    // In board view a folder opens as a board of cards instead of jumping into its first note.
+    const firstNoteId = (isMobile || filteredNotes.length === 0 || (boardActive && isBoardScope(folderId))) ? null : filteredNotes[0].id;
     const folderParam = folderId === "All Notes" ? "all" :
                         folderId === "Pinned" ? "pin" :
                         folderId === "Drafts" ? "draft" :
@@ -271,6 +296,7 @@ export default function WorkspacePage({
   const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
   const [notesListWidth, setNotesListWidth] = useState(360);
   const isDraggingNotesList = useRef(false);
+  const mainPanelRef = useRef<HTMLDivElement>(null);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -360,8 +386,9 @@ export default function WorkspacePage({
       if (resizeRafId.current === null) {
         resizeRafId.current = requestAnimationFrame(() => {
           resizeRafId.current = null;
-          const sidebarWidth = isSidebarCollapsed ? 56 : 240;
-          let width = latestMouseXRef.current - sidebarWidth;
+          // The notes list starts at the main panel's left edge (panels float with gaps on the canvas).
+          const panelLeft = mainPanelRef.current?.getBoundingClientRect().left ?? (isSidebarCollapsed ? 56 : 260);
+          let width = latestMouseXRef.current - panelLeft;
           
           if (width < 240) width = 240;
           if (width > 480) width = 480;
@@ -639,6 +666,7 @@ export default function WorkspacePage({
   useEffect(() => {
     // Only auto-select when we have notes, we are not on mobile, and we are not in Dashboard or other non-note views
     if (isMobile || notes.length === 0 || activeNoteId !== null || activeFolder === "Dashboard") return;
+    if (boardActive && isBoardScope(activeFolder)) return; // the board is the landing view
 
     // Filter notes matching the current folder context and current workspace
     const filteredNotes = notes.filter((note) => {
@@ -665,7 +693,7 @@ export default function WorkspacePage({
                           activeFolder === "Archive" ? "archive" : activeFolder;
       navigate(`/w/${activeWorkspaceId}/note/${filteredNotes[0].id}?f_id=${folderParam}`, { replace: true });
     }
-  }, [notes, activeFolder, activeNoteId, activeWorkspaceId, navigate]);
+  }, [notes, activeFolder, activeNoteId, activeWorkspaceId, navigate, boardActive]);
 
   // Notes sync: per-note v2 API with conflict-safe merging (see src/core/syncEngine.ts).
   // Changes to `notes` are detected by diffing, so every mutation site is covered.
@@ -680,7 +708,7 @@ export default function WorkspacePage({
   // Warm the chunks users open next once the workspace is interactive.
   useEffect(() => {
     if (notesHydratedFor !== userEmail) return;
-    prefetchWhenIdle(["palette", "dashboard", "settings"]);
+    prefetchWhenIdle(["board", "palette", "dashboard", "settings"]);
   }, [notesHydratedFor, userEmail]);
 
   // Keep the offline cache equal to the in-memory list, including notes merged in by sync.
@@ -1221,7 +1249,38 @@ export default function WorkspacePage({
     addToast(nextPinned ? `"${note.title}" pinned` : `"${note.title}" unpinned`, "success");
   };
 
+  // ---- Board helpers ----
+  const folderParamOf = (f: string) =>
+    f === "All Notes" ? "all" : f === "Pinned" ? "pin" : f === "Drafts" ? "draft" : f === "Published" ? "published" :
+    f === "Favorites" ? "favorites" : f === "Shared" ? "shared" : f === "Trash" ? "trash" : f === "Archive" ? "archive" : f;
+  /** Opens a note while keeping `scope` as the place "Back" returns to. */
+  const openNoteInScope = (noteId: string, scope: string, wsId: string = activeWorkspaceId) => {
+    navigate(`/w/${wsId}/note/${noteId}?f_id=${encodeURIComponent(folderParamOf(scope))}`);
+    if (isMobile) setMobileTab("notes");
+  };
+  /** Blank note in a folder, opened in the editor; the board scope stays the "Back" target. */
+  const createNoteInFolder = (folderId: string, scope: string = activeFolder) => {
+    const id = `note-${Date.now()}`;
+    const now = new Date().toISOString();
+    const newNote: Note = {
+      id, workspaceId: activeWorkspaceId, title: "", content: "", tags: ["Draft"], isPinned: false, isShared: false,
+      isFavorite: false, folder: folderId, createdAt: now, updatedAt: now, wordCount: 0, readingTime: 0, versionHistory: [],
+    };
+    handleUpdateNotesAndSync([newNote, ...notes]);
+    setActiveTag(null);
+    setIsFabOpen(false);
+    openNoteInScope(id, isBoardScope(scope) ? scope : folderId);
+    addToast("Note created", "success");
+    addActivity("Created a new note", "create");
+    return id;
+  };
+
   const handleNewNote = () => {
+    if (boardActive && !isMobile) {
+      const folderId = activeFolder && workspaceFolderIds.has(activeFolder) ? activeFolder : DEFAULT_FOLDER_ID;
+      createNoteInFolder(folderId, activeFolder);
+      return;
+    }
     const newNoteId = `note-${Date.now()}`;
     const defaultFolder = activeFolder && 
       !["Dashboard", "All Notes", "Pinned", "Drafts", "Published", "Favorites", "Shared", "Archive", "Trash"].includes(activeFolder)
@@ -1305,6 +1364,13 @@ export default function WorkspacePage({
 
     const updatedNotes = [newNote, ...notes];
     handleUpdateNotesAndSync(updatedNotes);
+    if (boardActive && !isMobile) {
+      setActiveTag(null);
+      openNoteInScope(newNoteId, "All Notes");
+      addToast(`Created "${title}"`, "success");
+      addActivity(`Created note: ${title}`, "create");
+      return;
+    }
     setActiveNoteId(newNoteId);
     setActiveFolder("All Notes");
     setActiveTag(null);
@@ -1332,6 +1398,7 @@ export default function WorkspacePage({
     addActivity(noteToDelete ? `Trashed note: ${noteToDelete.title}` : "Deleted a note", "trash");
   };
 
+  const deferredRecentSource = useDeferredValue(notes);
   const allWorkspaceNotes = useMemo(() => {
     return notes.filter((n) => n.workspaceId === activeWorkspaceId);
   }, [notes, activeWorkspaceId]);
@@ -1455,6 +1522,51 @@ export default function WorkspacePage({
   const workspaceFolders = useMemo(() => {
     return folders.filter(f => f.workspaceId === activeWorkspaceId);
   }, [folders, activeWorkspaceId]);
+  const workspaceFolderIds = useMemo(() => new Set(workspaceFolders.map((f) => f.id)), [workspaceFolders]);
+
+  // ---- Recent notes (aura-recent-notes-<email>), most recent first ----
+  const recentKey = `aura-recent-notes-${userEmail}`;
+  const [recentIds, setRecentIds] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(recentKey) || "[]");
+      setRecentIds(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : []);
+    } catch { setRecentIds([]); }
+  }, [recentKey]);
+  useEffect(() => {
+    if (!activeNoteId || !notes.some((n) => n.id === activeNoteId)) return;
+    setRecentIds((cur) => {
+      const next = pushRecent(cur, activeNoteId, RECENT_STORE_LIMIT);
+      if (next !== cur) { try { localStorage.setItem(recentKey, JSON.stringify(next)); } catch { /* storage full */ } }
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeNoteId, recentKey, notes.length]);
+  const recentNotes = useMemo(() => resolveRecent(recentIds, deferredRecentSource, activeWorkspaceId, 8), [recentIds, deferredRecentSource, activeWorkspaceId]);
+
+  // ---- Notifications: real due / overdue reminders ----
+  const [minuteTick, setMinuteTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setMinuteTick(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const dueReminderList = useMemo(() => dueReminders(reminders, minuteTick), [reminders, minuteTick]);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const workspaceNameById = useMemo(() => Object.fromEntries(workspaces.map((w) => [w.id, w.name])), [workspaces]);
+
+  // ---- AI hand-off from the board omnibox ----
+  const [aiPrompt, setAiPrompt] = useState<{ text: string; nonce: number } | undefined>(undefined);
+  const askAi = (text: string) => {
+    const t = text.trim();
+    if (t) setAiPrompt({ text: t, nonce: Date.now() });
+    if (isMobile) setMobileTab("ai");
+    else setIsAiPanelOpen(true);
+  };
+
+  // ---- Legacy overview dashboard, reachable from the board's more menu ----
+  const [homeOverview, setHomeOverview] = useState(false);
+  useEffect(() => { setHomeOverview(false); }, [location.pathname]);
+  const greetingName = useMemo(() => firstName(auth?.currentUser?.displayName, userEmail), [userEmail]);
 
   // Keyed on the joined tag set so the array keeps its identity while only note bodies change.
   const tagsKey = useMemo(
@@ -1662,6 +1774,26 @@ export default function WorkspacePage({
     onTogglePinNote: handleTogglePinNote,
     onRetrySync: () => { void fetchNotesFromServer(); void fetchFoldersFromServer(); },
     noop: () => {},
+    onOpenNotifications: () => setIsNotificationsOpen(true),
+    onBrowseAll: () => {
+      setViewMode("board");
+      navigate(`/w/${activeWorkspaceId}/all`);
+      if (isMobile) setMobileTab("home");
+    },
+    onOpenNote: (id: string) => {
+      const n = notes.find((x) => x.id === id);
+      if (!n) return;
+      openNoteInScope(id, n.folder || "All Notes", n.workspaceId || activeWorkspaceId);
+    },
+    onCreateDoc: (title: string, markdown: string) => {
+      const id = newLocalId();
+      const folder = workspaceFolderIds.has(activeFolder) ? activeFolder : activeNote?.folder && workspaceFolderIds.has(activeNote.folder) ? activeNote.folder : DEFAULT_FOLDER_ID;
+      const t = title.trim() || "Untitled note";
+      handleUpdateNotesAndSync([makeNote({ id, workspaceId: activeWorkspaceId, title: t, content: markdown, folder, tags: [] }), ...notes]);
+      openNoteInScope(id, folder);
+      addActivity(`Created note: ${t}`, "create"); // AiPanel shows its own toast
+    },
+    onAskAi: (text: string) => askAi(text),
   });
   const deferredWorkspaceNotes = useDeferredValue(allWorkspaceNotes);
 
@@ -1709,6 +1841,11 @@ export default function WorkspacePage({
     smartFolders,
     onSaveSmartFolder: h.onSaveSmartFolder,
     onDeleteSmartFolder: h.onDeleteSmartFolder,
+    recentNotes,
+    notificationCount: dueReminderList.length,
+    onOpenNotifications: h.onOpenNotifications,
+    onBrowseAll: h.onBrowseAll,
+    onOpenNote: h.onOpenNote,
   };
 
   const cancelVoiceNote = () => {
@@ -1850,8 +1987,61 @@ export default function WorkspacePage({
       }}
       onSelectNote={onSelectNote}
       onNavigateToAgentStudio={() => navigate("/org/org-aura-main/agents")}
+      initialPrompt={aiPrompt}
+      onCreateDoc={h.onCreateDoc}
     />
     </Suspense>
+  );
+
+  const scopeTitleOf = (scope: string) =>
+    scope === "Dashboard" ? activeWorkspaceName : workspaceFolders.find((f) => f.id === scope)?.name || scope;
+  const boardMoreItems = (scope: string): MenuEntry[] => [
+    { id: "new", label: "New note", icon: <Plus size={14} />, onSelect: () => handleNewNote() },
+    ...(scope === "Dashboard"
+      ? [{ id: "overview", label: "Overview (reminders and activity)", icon: <LayoutDashboard size={14} />, onSelect: () => { prefetch.dashboard(); setHomeOverview(true); } }]
+      : []),
+    { id: "import", label: "Import notes", icon: <Upload size={14} />, onSelect: openImport },
+    "separator",
+    { id: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard size={14} />, onSelect: () => setIsShortcutsOpen(true) },
+    { id: "settings", label: "Settings", icon: <SettingsIcon size={14} />, onSelect: () => { prefetch.settings(); setIsSettingsOpen(true); } },
+  ];
+  const boardEl = (scope: string) => (
+    <Suspense fallback={<PaneSkeleton label="Loading board" />}>
+      <BoardView
+        workspaceId={activeWorkspaceId}
+        workspaceName={activeWorkspaceName}
+        scope={scope}
+        scopeTitle={scopeTitleOf(scope)}
+        notes={deferredWorkspaceNotes}
+        folders={workspaceFolders}
+        indexes={indexes}
+        greetingName={greetingName}
+        loading={notesHydratedFor !== userEmail}
+        view={viewMode}
+        onChangeView={setViewMode}
+        onShare={() => navigate("/org/org-aura-main/admin")}
+        shareLabel="Share"
+        moreItems={boardMoreItems(scope)}
+        onNewNote={(folderId) => createNoteInFolder(folderId, scope)}
+        onAskAi={askAi}
+        onOpenNote={(id) => openNoteInScope(id, scope)}
+        onTogglePin={handleTogglePinNote}
+        onToggleFavorite={handleToggleFavoriteNote}
+        onDuplicate={handleDuplicateNote}
+        onArchive={handleToggleArchiveNote}
+        onTrash={handleDeleteNote}
+        onMoveToFolder={(id, folderId) => handleMoveNotesToFolder([id], folderId)}
+        defaultFolderId={workspaceFolderIds.has(DEFAULT_FOLDER_ID) ? DEFAULT_FOLDER_ID : workspaceFolders[0]?.id || DEFAULT_FOLDER_ID}
+      />
+    </Suspense>
+  );
+  /** Thin bar above a pane that leads back to the board. */
+  const backBar = (label: string, onBack: () => void) => (
+    <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
+      <Button variant="ghost" size="sm" leadingIcon={<ChevronLeft size={14} />} onClick={onBack}>
+        {label}
+      </Button>
+    </div>
   );
 
   const emptyPaneMeta: Record<string, { icon: React.ReactNode; title: string; description: string }> = {
@@ -1865,6 +2055,13 @@ export default function WorkspacePage({
     title: folders.find((f) => f.id === activeFolder)?.name || activeFolder,
     description: "Select a note from the list to view and edit its contents, or create a new note.",
   };
+
+  // ---- Layout flags (desktop/tablet) ----
+  const scopeIsBoard = boardActive && isBoardScope(activeFolder);
+  const showDashboard = activeFolder === "Dashboard" && (boardActive ? homeOverview && activeNoteId === null : true);
+  const showBoard = !showDashboard && scopeIsBoard && activeNoteId === null;
+  const showNotesList = !isFocusMode && !showDashboard && !scopeIsBoard;
+  const showAiPanel = isAiPanelOpen && !isFocusMode && !showDashboard;
 
   const mobileTitle =
     mobileTab === "home" ? "Home" : mobileTab === "notes" ? (activeNoteId ? "Note" : "Notes") : mobileTab === "ai" ? "AI co-pilot" : "More";
@@ -1917,10 +2114,12 @@ export default function WorkspacePage({
             {isTransitioning && <SwitchingOverlay label="Switching workspace..." />}
 
             {mobileTab === "home" &&
-              dashboardEl((id) => {
-                setActiveNoteId(id);
-                setMobileTab("notes");
-              })}
+              (boardActive
+                ? boardEl(isBoardScope(activeFolder) && activeNoteId === null ? activeFolder : "Dashboard")
+                : dashboardEl((id) => {
+                    setActiveNoteId(id);
+                    setMobileTab("notes");
+                  }))}
 
             {mobileTab === "notes" &&
               (activeNoteId === null ? notesListEl() : editorEl(() => setMobileTab("ai")))}
@@ -2019,106 +2218,126 @@ export default function WorkspacePage({
           )}
         </div>
       ) : (
-        /* TABLET + DESKTOP */
-        <div className="flex h-full min-w-0 flex-1 flex-col">
-          {isTablet && !isFocusMode && (
-            <TopBar
-              title={folders.find((f) => f.id === activeFolder)?.name || activeFolder}
-              leading={
-                <IconButton label="Open sidebar" size="lg" onClick={() => setIsMobileSidebarOpen(true)}>
-                  <Menu size={18} />
-                </IconButton>
-              }
-              trailing={
-                <>
-                  <IconButton label="Search and commands" size="lg" onClick={() => setIsCommandPaletteOpen(true)}>
-                    <Search size={18} />
-                  </IconButton>
-                  <Button variant="primary" onClick={handleNewNote} leadingIcon={<Plus size={14} />}>
-                    New note
-                  </Button>
-                </>
-              }
-            />
+        /* TABLET + DESKTOP: floating panels on the canvas */
+        <div className="flex h-full min-w-0 flex-1 gap-2.5 bg-canvas p-2.5">
+          {!isTablet && !isFocusMode && (
+            <div className={`${PANEL} flex shrink-0`}>
+              <Sidebar {...sidebarProps} isSidebarCollapsed={isSidebarCollapsed} setIsSidebarCollapsed={setIsSidebarCollapsed} />
+            </div>
           )}
 
-          <div className="flex min-h-0 flex-1">
-            {isTablet && (
-              <Drawer open={isMobileSidebarOpen} onClose={() => setIsMobileSidebarOpen(false)} label="Sidebar">
-                <Sidebar
-                  {...sidebarProps}
-                  onMobileClose={() => setIsMobileSidebarOpen(false)}
-                  isSidebarCollapsed={false}
-                  setIsSidebarCollapsed={() => {}}
-                />
-              </Drawer>
+          <div ref={mainPanelRef} className={`${PANEL} flex min-w-0 flex-1 flex-col`}>
+            {isTablet && !isFocusMode && (
+              <TopBar
+                title={scopeTitleOf(activeFolder)}
+                leading={
+                  <IconButton label="Open sidebar" size="lg" onClick={() => setIsMobileSidebarOpen(true)}>
+                    <Menu size={18} />
+                  </IconButton>
+                }
+                trailing={
+                  <>
+                    <IconButton label="Search and commands" size="lg" onClick={() => setIsCommandPaletteOpen(true)}>
+                      <Search size={18} />
+                    </IconButton>
+                    <Button variant="primary" onClick={handleNewNote} leadingIcon={<Plus size={14} />}>
+                      New note
+                    </Button>
+                  </>
+                }
+              />
             )}
 
-            {!isTablet && !isFocusMode && (
-              <Sidebar {...sidebarProps} isSidebarCollapsed={isSidebarCollapsed} setIsSidebarCollapsed={setIsSidebarCollapsed} />
-            )}
-
-            {!isFocusMode && activeFolder !== "Dashboard" && notesListEl(isTablet ? Math.min(notesListWidth, 320) : notesListWidth)}
-
-            {!isFocusMode && activeFolder !== "Dashboard" && !isTablet && (
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize notes list"
-                aria-valuenow={notesListWidth}
-                aria-valuemin={240}
-                aria-valuemax={480}
-                tabIndex={0}
-                onMouseDown={handleNotesListResizeMouseDown}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowLeft") setNotesListWidth((w) => Math.max(240, w - 16));
-                  if (e.key === "ArrowRight") setNotesListWidth((w) => Math.min(480, w + 16));
-                }}
-                className="group relative z-40 -ml-px h-full w-1 shrink-0 cursor-col-resize select-none outline-none"
-              >
-                <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent group-active:bg-accent" />
-              </div>
-            )}
-
-            <div id="main-content-pane" className="relative flex h-full min-w-0 flex-1 overflow-hidden bg-surface">
-              {isTransitioning && <SwitchingOverlay label="Syncing workspace..." />}
-
-              {activeFolder === "Dashboard" ? (
-                dashboardEl((id) => setActiveNoteId(id))
-              ) : activeNoteId === null ? (
-                activeFolder === "Trash" ? (
-                  <TrashView hasNotes={allWorkspaceNotes.some((n) => n.isTrashed)} onEmptyTrash={handleEmptyTrash} />
-                ) : activeFolder === "Archive" ? (
-                  <ArchiveView />
-                ) : showFirstRun ? (
-                  firstRunEl
-                ) : (
-                  <div className="flex h-full flex-1 select-none items-center justify-center bg-surface">
-                    <EmptyState
-                      icon={emptyMeta.icon}
-                      title={emptyMeta.title}
-                      description={emptyMeta.description}
-                      action={
-                        <Button variant="primary" onClick={handleNewNote} leadingIcon={<Plus size={14} />}>
-                          New note
-                        </Button>
-                      }
-                    />
-                  </div>
-                )
-              ) : (
-                editorEl(() => setIsAiPanelOpen(true))
+            <div className="flex min-h-0 flex-1">
+              {isTablet && (
+                <Drawer open={isMobileSidebarOpen} onClose={() => setIsMobileSidebarOpen(false)} label="Sidebar">
+                  <Sidebar
+                    {...sidebarProps}
+                    onMobileClose={() => setIsMobileSidebarOpen(false)}
+                    isSidebarCollapsed={false}
+                    setIsSidebarCollapsed={() => {}}
+                  />
+                </Drawer>
               )}
 
-              {isAiPanelOpen &&
-                activeFolder !== "Dashboard" &&
-                !isFocusMode &&
-                aiPanelEl(
-                  () => setIsAiPanelOpen(false),
-                  (noteId) => setActiveNoteId(noteId),
+              {showNotesList && notesListEl(isTablet ? Math.min(notesListWidth, 320) : notesListWidth)}
+
+              {showNotesList && !isTablet && (
+                <div
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize notes list"
+                  aria-valuenow={notesListWidth}
+                  aria-valuemin={240}
+                  aria-valuemax={480}
+                  tabIndex={0}
+                  onMouseDown={handleNotesListResizeMouseDown}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowLeft") setNotesListWidth((w) => Math.max(240, w - 16));
+                    if (e.key === "ArrowRight") setNotesListWidth((w) => Math.min(480, w + 16));
+                  }}
+                  className="group relative z-40 -ml-px h-full w-1 shrink-0 cursor-col-resize select-none outline-none"
+                >
+                  <div className="mx-auto h-full w-px bg-transparent transition-colors group-hover:bg-accent group-focus-visible:bg-accent group-active:bg-accent" />
+                </div>
+              )}
+
+              <div id="main-content-pane" className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-panel">
+                {isTransitioning && <SwitchingOverlay label="Syncing workspace..." />}
+
+                {showDashboard ? (
+                  boardActive ? (
+                    <>
+                      {backBar("Back to board", () => setHomeOverview(false))}
+                      <div className="min-h-0 flex-1">{dashboardEl((id) => openNoteInScope(id, "Dashboard"))}</div>
+                    </>
+                  ) : (
+                    dashboardEl((id) => setActiveNoteId(id))
+                  )
+                ) : showBoard ? (
+                  boardEl(activeFolder)
+                ) : activeNoteId === null ? (
+                  activeFolder === "Trash" ? (
+                    <TrashView hasNotes={allWorkspaceNotes.some((n) => n.isTrashed)} onEmptyTrash={handleEmptyTrash} />
+                  ) : activeFolder === "Archive" ? (
+                    <ArchiveView />
+                  ) : showFirstRun ? (
+                    firstRunEl
+                  ) : (
+                    <div className="flex h-full flex-1 select-none items-center justify-center bg-panel">
+                      <EmptyState
+                        icon={emptyMeta.icon}
+                        title={emptyMeta.title}
+                        description={emptyMeta.description}
+                        action={
+                          <Button variant="primary" onClick={handleNewNote} leadingIcon={<Plus size={14} />}>
+                            New note
+                          </Button>
+                        }
+                      />
+                    </div>
+                  )
+                ) : scopeIsBoard && !isFocusMode ? (
+                  <>
+                    {backBar(activeFolder === "Dashboard" ? "Back to board" : `Back to ${scopeTitleOf(activeFolder)}`, () => setActiveNoteId(null))}
+                    <div className="flex min-h-0 flex-1">{editorEl(() => setIsAiPanelOpen(true))}</div>
+                  </>
+                ) : (
+                  editorEl(() => setIsAiPanelOpen(true))
                 )}
+              </div>
             </div>
           </div>
+
+          {showAiPanel && (
+            // AiPanel draws its own rounded-2xl border + shadow-panel from md up; only the gap comes from here.
+            <div className="flex min-h-0 max-w-[45vw] shrink-0">
+              {aiPanelEl(
+                () => setIsAiPanelOpen(false),
+                (noteId) => setActiveNoteId(noteId),
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -2250,6 +2469,20 @@ export default function WorkspacePage({
       </Dialog>
 
       <ShortcutSheet open={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
+
+      <NotificationsSheet
+        open={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        reminders={dueReminderList}
+        workspaceNames={workspaceNameById}
+        onComplete={handleToggleReminder}
+        onOpenNote={(r) => {
+          const n = r.noteId ? notes.find((x) => x.id === r.noteId) : undefined;
+          if (!n) { addToast("That note is no longer available", "info"); return; }
+          setIsNotificationsOpen(false);
+          openNoteInScope(n.id, n.folder || "All Notes", n.workspaceId);
+        }}
+      />
 
       {/* Settings dialog (lazy; stays mounted after first open so reopening is instant) */}
       {(isSettingsOpen || mounted.settings) && (

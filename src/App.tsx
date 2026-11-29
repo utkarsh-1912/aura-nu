@@ -162,6 +162,7 @@ function AppRoutes() {
         />
         <Route path="/org/:orgId/agents" element={<Guard><AgentStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
         <Route path="/org/:orgId/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
+        <Route path="/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
         {import.meta.env.DEV && (
           <Route
             path="/design"

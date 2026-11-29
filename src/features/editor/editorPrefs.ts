@@ -51,7 +51,8 @@ export const MAX_IMAGE_BYTES = 1024 * 1024;
 /** Raster types the Markdown sanitiser accepts as data: URIs (SVG is rejected there on purpose). */
 export const ACCEPTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"] as const;
 
-export type ImageCheck = { ok: true } | { ok: false; reason: "type" | "size"; message: string };
+/** Result of checkImageFile. A single shape (not a union) so it narrows the same with or without strict mode. */
+export interface ImageCheck { ok: boolean; reason?: "type" | "size"; message?: string }
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;

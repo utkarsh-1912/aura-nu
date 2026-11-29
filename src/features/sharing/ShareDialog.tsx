@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, Link2, Trash2, UserPlus } from "lucide-react";
-import { Alert, Avatar, Badge, Button, Dialog, EmptyState, Field, IconButton, Input, Select, Skeleton } from "../../ui";
+import { Alert, Avatar, Badge, Button, Dialog, Field, IconButton, Input, Select, Skeleton } from "../../ui";
 import {
   EXPIRY_CHOICES, GRANTABLE_ROLES, ShareApiError, changeRole, expiryFrom, formatExpiry, partitionGrants, shareLinkUrl,
   sharesApi, validateInviteEmail, type ExpiryChoice, type GrantableRole, type GrantsResponse, type ShareGrant,
@@ -321,5 +321,3 @@ function PersonRow({ grant, busy, onRole, onRevoke }: { grant: ShareGrant; busy:
 
 export default ShareDialog;
 
-/** Exported for the empty-state story in /design (no fake data: only renders when given real grants). */
-export const ShareEmptyState = () => <EmptyState title="Not shared" description="Invite people by email or create a link." />;

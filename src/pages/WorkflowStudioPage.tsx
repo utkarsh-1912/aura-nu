@@ -7,7 +7,7 @@ import "@xyflow/react/dist/style.css";
 import { LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2, MoreHorizontal, Plug, ArrowLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Badge, Button, Dialog, Field, IconButton, LogoMark, Menu, Select, Spinner, Switch, Textarea } from "../ui";
-import { OrgTopBar } from "../components/org/OrgShell";
+import { OrgTopBar, WORKSPACE_HOME } from "../components/org/OrgShell";
 import McpServersPanel from "../components/flow/McpServersPanel";
 import { getFlowSession, type FlowSession } from "../features/flows/session";
 import type { SyncStatus } from "../features/flows/flowSync";
@@ -94,7 +94,7 @@ function PersonalTopBar() {
   const navigate = useNavigate();
   return (
     <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
-      <IconButton label="Back to workspace" onClick={() => navigate("/")} className="h-10 w-10 sm:h-8 sm:w-8">
+      <IconButton label="Back to workspace" onClick={() => navigate(WORKSPACE_HOME)} className="h-10 w-10 sm:h-8 sm:w-8">
         <ArrowLeft size={16} />
       </IconButton>
       <LogoMark size={20} />

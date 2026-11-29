@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { ArrowLeft, Building2 } from "lucide-react";
 import { Alert, Button, EmptyState, Field, IconButton, Input, LogoMark, Panel, Skeleton, cn } from "../../ui";
-import { describeError, invalidate, orgApi, useOrg, type OrgResolution } from "./orgApi";
+import { describeError, invalidate, isOrgStoreUnavailable, keys, orgApi, useOrg, type OrgResolution } from "./orgApi";
 
 /** The app's primary workspace route (same default App.tsx uses after sign-in). */
 export const WORKSPACE_HOME = "/w/ws-aura-core/dashboard";
@@ -64,7 +64,7 @@ export function InlineSkeleton({ className }: { className?: string }) {
 export function ErrorAlert({ error, onRetry, className }: { error: unknown; onRetry?: () => void; className?: string }) {
   const { title, detail } = describeError(error);
   return (
-    <Alert tone="danger" title={title} className={className} action={onRetry ? <Button size="sm" onClick={onRetry}>Retry</Button> : undefined}>
+    <Alert tone={isOrgStoreUnavailable(error) ? "warning" : "danger"} title={title} className={className} action={onRetry ? <Button size="sm" onClick={onRetry}>Retry</Button> : undefined}>
       {detail}
     </Alert>
   );
@@ -89,6 +89,7 @@ export function CreateOrgPanel({ onCreated }: { onCreated: (orgId: string) => vo
     try {
       const org = await orgApi.createOrg(n, domain.trim() || undefined);
       invalidate("/api/usage");
+      invalidate(keys.myOrgs());
       onCreated(org.id);
     } catch (err) {
       setError(err);
@@ -143,6 +144,13 @@ export function OrgGate({ resolution, children }: { resolution: OrgResolution; c
           </div>
         )}
         {resolution.state === "none" && <CreateOrgPanel onCreated={(id) => navigate(`/org/${encodeURIComponent(id)}`, { replace: true })} />}
+        {resolution.state === "unavailable" && (
+          <div className="w-full max-w-md">
+            <Alert tone="warning" title="Organizations need the database (MONGODB_URI) configured" action={<Button size="sm" onClick={resolution.retry}>Retry</Button>}>
+              This server is running without MongoDB, so organizations, members and admin settings are unavailable. Notes and personal features still work.
+            </Alert>
+          </div>
+        )}
         {resolution.state === "error" && (
           <div className="w-full max-w-md">
             <ErrorAlert error={resolution.error} onRetry={resolution.retry} />

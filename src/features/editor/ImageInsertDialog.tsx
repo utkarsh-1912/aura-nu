@@ -35,7 +35,7 @@ export default function ImageInsertDialog({ open, onClose, onInsert }: { open: b
     if (!f) return;
     const check = checkImageFile(f);
     if (!check.ok) {
-      setError({ title: check.reason === "size" ? "Image is too large" : "Unsupported file", text: check.message });
+      setError({ title: check.reason === "size" ? "Image is too large" : "Unsupported file", text: check.message ?? "" });
       return;
     }
     setBusy(true);

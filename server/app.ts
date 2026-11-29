@@ -14,6 +14,8 @@ import { AiRouter } from "../src/ai/router";
 import type { AiPolicy, AiProvider } from "../src/ai/types";
 import { createPlatform } from "./platform";
 import { createPreferencesRouter, createPreferencesStore } from "./preferences";
+import { createSharedNoteRouter } from "./sharesRoutes";
+import { createFlowsRouter } from "./flowsRoutes";
 import { parseDefaultPolicy } from "./aiPolicy";
 import type { OrgDirectory } from "./tenancy";
 import { createCollectionFactory } from "./persist";
@@ -339,6 +341,8 @@ export function createApp(o: AppOptions) {
   };
   // withOwnerRegistration records a note's owner on first PUT (the root of share/collab authorisation).
   app.use("/api/v2", createSyncRouter(platform.withOwnerRegistration(v2Store)));
+  // Grantee access to shared notes: GET /api/v2/shares/note/:key/content, POST /api/v2/shares/with-me/leave.
+  app.use("/api/v2/shares", createSharedNoteRouter({ grants: platform.grants, access: platform.accessChecker, notes: v2Store }));
 
   // ── Legacy whole-set REST (folders still use it). Dev without Mongo: per-user JSON files. ──
   const legacyDir = o.legacyDir ?? process.cwd();
@@ -470,6 +474,9 @@ export function createApp(o: AppOptions) {
   });
 
   // ── Agent run audit records: per user, persisted in the platform store (Mongo aura_agent_runs). ──
+  // Per-user workflows + run history (behind /api auth). Clients fall back to local-only when this is absent.
+  app.use("/api/flows", createFlowsRouter({ dataDir: path.join(o.dataDir, "platform"), mongo: mongoColl }));
+
   const agentRuns = createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), mongo: mongoColl })<{
     ownerEmail: string; orgId: string | null; runId: string; createdAt: number; run: Record<string, unknown>;
   }>("agent_runs");
@@ -588,6 +595,11 @@ export function createApp(o: AppOptions) {
         ? new MongoDocStore(db.mongoose.connection.collection("aura_collab_updates") as any)
         : new FileDocStore(env.COLLAB_DATA_DIR || path.join(process.cwd(), ".collab-data")),
       access: platform.accessChecker,
+      // Live edits are written back to the owner's note (debounced; never from an empty/unseeded room).
+      persist: {
+        onPersist: (await import("./collab/writeback")).createNoteWriteback({ grants: platform.grants, notes: v2Store, log: (m, meta) => log.warn(m, meta) }),
+        debounceMs: 5000,
+      },
       allowedOrigins: origins.length ? origins : undefined,
       log: (event, meta) => log.warn("collab", { event, ...(meta && typeof meta === "object" ? meta : { meta }) }),
     });

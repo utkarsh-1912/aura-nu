@@ -78,6 +78,7 @@ export interface Usage {
   remaining: number | null;
   aiPolicy: AiPolicy;
 }
+export interface MyOrg { id: string; name: string; role: OrgRole; tier: UserTier }
 export interface Billing {
   planId?: string;
   planName?: string;
@@ -93,10 +94,12 @@ export interface Billing {
 // ── Errors ──────────────────────────────────────────────────────────────────
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  constructor(public status: number, public code: string, message: string, public requestId?: string) {
     super(message);
   }
 }
+
+export const isOrgStoreUnavailable = (e: unknown) => e instanceof ApiError && e.status === 503 && e.code === "org_store_unavailable";
 
 /** Human copy for an API failure; consistent across every admin surface. */
 export function describeError(e: unknown): { title: string; detail: string } {
@@ -105,8 +108,10 @@ export function describeError(e: unknown): { title: string; detail: string } {
     if (e.status === 403) return { title: "You don't have access", detail: e.code === "feature_unavailable" ? e.message : "Your role in this organisation does not allow this. Ask an owner or admin." };
     if (e.status === 404) return { title: "Not found", detail: "This organisation does not exist or you are not a member of it." };
     if (e.status === 501) return { title: "Not configured", detail: e.message };
-    if (e.status === 503) return { title: "Service unavailable", detail: e.message || "The organisation data store is unavailable. Try again shortly." };
-    if (e.status >= 500) return { title: "Something went wrong on our side", detail: e.message || "Try again in a moment." };
+    const ref = e.requestId ? ` (request ID ${e.requestId})` : "";
+    if (isOrgStoreUnavailable(e)) return { title: "Organizations need the database configured", detail: `Set MONGODB_URI on the server to enable organizations.${ref}` };
+    if (e.status === 503) return { title: "Service unavailable", detail: `${e.message || "Try again shortly."}${ref}` };
+    if (e.status >= 500) return { title: `Server error (${e.status})`, detail: `${e.message || "Try again in a moment."}${ref}` };
     return { title: "Request failed", detail: e.message };
   }
   return { title: "Could not reach the server", detail: "Check your connection and try again." };
@@ -127,7 +132,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const code = typeof body?.error === "string" ? body.error : `http_${res.status}`;
     const msg = typeof body?.detail === "string" ? body.detail : typeof body?.message === "string" ? body.message : typeof body?.error === "string" ? body.error : `Request failed (${res.status})`;
-    throw new ApiError(res.status, code, msg);
+    throw new ApiError(res.status, code, msg, res.headers.get("X-Request-Id") ?? undefined);
   }
   return body as T;
 }
@@ -244,6 +249,7 @@ export const orgApi = {
   revokeScimToken: (id: string, tokenId: string) => request<void>(`${org(id)}/scim-tokens/${enc(tokenId)}`, { method: "DELETE" }),
 
   getBilling: (id: string) => request<{ billing: Billing }>(`${org(id)}/billing`).then((r) => r.billing),
+  myOrgs: () => request<{ orgs: MyOrg[] }>("/api/me/orgs").then((r) => r.orgs ?? []),
   getUsage: (id?: string | null) => request<Usage>("/api/usage", id ? { headers: { "x-aura-org": id } } : {}),
 };
 
@@ -258,6 +264,7 @@ export const keys = {
   scim: (id: string) => `${org(id)}/scim-tokens`,
   billing: (id: string) => `${org(id)}/billing`,
   usage: (id?: string | null) => `/api/usage#${id ?? ""}`,
+  myOrgs: () => "/api/me/orgs",
 };
 
 export const useOrg = (id: string | null) => useResource(id ? keys.org(id) : null, () => orgApi.getOrg(id!));
@@ -275,20 +282,27 @@ export type OrgResolution =
   | { state: "loading" }
   | { state: "resolved"; orgId: string }
   | { state: "none" }
+  /** The server has no org store (503 org_store_unavailable). */
+  | { state: "unavailable"; error: unknown; retry: () => void }
   | { state: "error"; error: unknown; retry: () => void };
 
+export const isPlaceholderOrgId = (v?: string | null) => !v || PLACEHOLDER_IDS.has(v);
+
 /**
- * The org this page is about: the `:orgId` route param when it is a real id, otherwise the org the
- * server resolves for this user (GET /api/usage). `none` means the user belongs to no organisation.
+ * The org this page is about: the `:orgId` route param when it is a real id, otherwise the caller's
+ * first membership from GET /api/me/orgs. `none` means the user belongs to no organisation.
  */
 export function useResolvedOrgId(propOrgId?: string): OrgResolution {
   const params = useParams<{ orgId?: string }>();
-  const candidate = [params.orgId, propOrgId].find((v) => v && !PLACEHOLDER_IDS.has(v)) ?? null;
-  const usage = useUsage(null, !candidate);
+  const candidate = [params.orgId, propOrgId].find((v) => !isPlaceholderOrgId(v)) ?? null;
+  const mine = useResource(candidate ? null : keys.myOrgs(), () => orgApi.myOrgs());
   if (candidate) return { state: "resolved", orgId: candidate };
-  if (usage.error) return { state: "error", error: usage.error, retry: () => void usage.reload() };
-  if (!usage.data) return { state: "loading" };
-  return usage.data.orgId ? { state: "resolved", orgId: usage.data.orgId } : { state: "none" };
+  if (mine.error) {
+    const retry = () => void mine.reload();
+    return isOrgStoreUnavailable(mine.error) ? { state: "unavailable", error: mine.error, retry } : { state: "error", error: mine.error, retry };
+  }
+  if (!mine.data) return { state: "loading" };
+  return mine.data.length ? { state: "resolved", orgId: mine.data[0].id } : { state: "none" };
 }
 
 // ── Formatting ──────────────────────────────────────────────────────────────

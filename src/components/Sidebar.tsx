@@ -1,13 +1,9 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { motion } from "motion/react";
 import {
-  Folder as FolderIcon,
-  FolderClosed,
-  FolderOpen,
   Tag,
   Settings,
   Trash2,
-  Bookmark,
   Activity,
   Share2,
   Pin,
@@ -15,42 +11,42 @@ import {
   FileText,
   Plus,
   Search,
-  Layers,
-  ChevronDown,
-  ChevronRight,
-  ChevronLeft,
-  Sparkles,
   Archive,
   FileEdit,
   Globe,
-  MoreVertical,
   Check,
   X,
   Palette,
-  Smile,
   Star,
   Edit,
   Trash,
   FolderPlus,
-  ArrowUpRight,
-  Database,
   LogOut,
   Bot,
   Building2,
   Shield,
   ChevronsUpDown,
   Keyboard,
-  Workflow
+  Workflow,
+  Bell,
+  LayoutGrid,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
-import { AuraModePicker, Avatar, Button, Dialog, IconButton, Kbd, Logo, LogoMark, Menu } from "../ui";
+import { useNavigate } from "react-router-dom";
+import { AuraModePicker, Avatar, Button, Dialog, IconButton, Logo, Menu, cn } from "../ui";
 import type { MenuEntry } from "../ui";
 import { Note, Folder, Workspace, WorkspaceType } from "../types";
 
 import SmartFoldersSection from "../features/smartFolders/SmartFoldersSection";
+import SharedWithMeSection from "../features/sharing/SharedWithMeSection";
 import SyncStatusIndicator, { type SyncState } from "./shell/SyncStatus";
 import type { PanelId } from "./shell/lazyPanels";
 import type { SmartFolder } from "../features/smartFolders/store";
+import WorkspaceTree from "../features/sidebar/WorkspaceTree";
+import { buildTreeIndex, computeQuickCounts, flattenTree, folderKey, wsKey, type TreeRow } from "../features/sidebar/tree";
+import { useExpansion } from "../features/sidebar/expansion";
+import { CountPill, NAV_IDLE, NAV_ROW, NAV_SELECTED, RailButton, SectionLabel, WorkspaceGlyph } from "../features/sidebar/parts";
 
 interface SidebarProps {
   notes: Note[];
@@ -98,9 +94,21 @@ interface SidebarProps {
   smartFolders?: SmartFolder[];
   onSaveSmartFolder?: (sf: SmartFolder) => void;
   onDeleteSmartFolder?: (id: string) => void;
+  /** Last opened notes, most recent first ("Recent notes" section; hidden when absent/empty). */
+  recentNotes?: Note[];
+  /** Real count of pending notifications (reminders due, share invites). Badge hidden when 0. */
+  notificationCount?: number;
+  /** Opens the notifications surface; the Notifications row is hidden when absent. */
+  onOpenNotifications?: () => void;
+  /** "Browse all" target; falls back to the All Notes view. */
+  onBrowseAll?: () => void;
+  /** Opens a note from the tree / recent list; falls back to setActiveNoteId. */
+  onOpenNote?: (id: string) => void;
 }
 
 const AVAILABLE_COLORS = ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
+const EXPANDED_WIDTH = 260;
+const RECENT_LIMIT = 8;
 
 function Sidebar({
   notes,
@@ -117,7 +125,6 @@ function Sidebar({
   onOpenCommandPalette,
   isSidebarCollapsed,
   setIsSidebarCollapsed,
-  theme,
   currentUserEmail,
   workspaces,
   activeWorkspaceId,
@@ -144,32 +151,18 @@ function Sidebar({
   smartFolders,
   onSaveSmartFolder,
   onDeleteSmartFolder,
+  recentNotes,
+  notificationCount = 0,
+  onOpenNotifications,
+  onBrowseAll,
+  onOpenNote,
 }: SidebarProps) {
   const navigate = useNavigate();
-  const [foldersOpen, setFoldersOpen] = useState(true);
-  const [tagsOpen, setTagsOpen] = useState(true);
-  const [linksOpen, setLinksOpen] = useState(true);
-  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [isAuraModeOpen, setIsAuraModeOpen] = useState(false);
-  const [showUserProfileMenu, setShowUserProfileMenu] = useState(false);
-  const workspaceMenuRef = useRef<HTMLDivElement>(null);
-  const userProfileRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-      if (isWorkspaceOpen && workspaceMenuRef.current && !workspaceMenuRef.current.contains(target)) {
-        setIsWorkspaceOpen(false);
-      }
-      if (showUserProfileMenu && userProfileRef.current && !userProfileRef.current.contains(target)) {
-        setShowUserProfileMenu(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [isWorkspaceOpen, showUserProfileMenu]);
+  const expansion = useExpansion(currentUserEmail);
+  const sectionOpen = (id: string, fallback: boolean) => expansion.get(`sec:${id}`, fallback);
+  const toggleSection = (id: string, fallback: boolean) => expansion.set(`sec:${id}`, !sectionOpen(id, fallback));
+  const [showAll, setShowAll] = useState<ReadonlySet<string>>(() => new Set());
 
   // Folder Local states
   const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
@@ -195,39 +188,17 @@ function Sidebar({
   const [deleteMode, setDeleteMode] = useState<"uncategorize" | "move" | "trash">("uncategorize");
   const [deleteTargetFolderId, setDeleteTargetFolderId] = useState<string>("");
 
-  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) || workspaces?.[0] || null;
+  const quick = useMemo(() => computeQuickCounts(notes), [notes]);
 
-  const {
-    activeNotes,
-    totalNotesCount,
-    pinnedCount,
-    sharedCount,
-    favoriteCount,
-    draftCount,
-    publishedCount,
-    archivedCount,
-    trashCount,
-  } = useMemo(() => {
+  const { activeNotes, totalNotesCount, pinnedCount, sharedCount, draftCount, publishedCount } = useMemo(() => {
     const actNotes = notes.filter((n) => !n.isTrashed && !n.isArchived);
-    const total = actNotes.length;
-    const pinned = actNotes.filter((n) => n.isPinned).length;
-    const shared = actNotes.filter((n) => n.isShared).length;
-    const favorite = actNotes.filter((n) => n.isFavorite).length;
-    const draft = actNotes.filter((n) => n.status === "Draft" || (n.tags && n.tags.includes("Draft"))).length;
-    const published = actNotes.filter((n) => n.status === "Published" || (n.tags && n.tags.includes("Published"))).length;
-    const archived = notes.filter((n) => n.isArchived).length;
-    const trash = notes.filter((n) => n.isTrashed).length;
-
     return {
       activeNotes: actNotes,
-      totalNotesCount: total,
-      pinnedCount: pinned,
-      sharedCount: shared,
-      favoriteCount: favorite,
-      draftCount: draft,
-      publishedCount: published,
-      archivedCount: archived,
-      trashCount: trash,
+      totalNotesCount: actNotes.length,
+      pinnedCount: actNotes.filter((n) => n.isPinned).length,
+      sharedCount: actNotes.filter((n) => n.isShared).length,
+      draftCount: actNotes.filter((n) => n.status === "Draft" || (n.tags && n.tags.includes("Draft"))).length,
+      publishedCount: actNotes.filter((n) => n.status === "Published" || (n.tags && n.tags.includes("Published"))).length,
     };
   }, [notes]);
 
@@ -248,17 +219,41 @@ function Sidebar({
     return sliced;
   }, [activeNotes, activeTag]);
 
-  const mainNavItems = [
-    { id: "Dashboard", label: "Home", icon: Home, badge: null },
-    { id: "All Notes", label: "All Notes", icon: FileText, badge: totalNotesCount },
-    { id: "Pinned", label: "Pinned", icon: Pin, badge: pinnedCount > 0 ? pinnedCount : null },
-    { id: "Drafts", label: "Drafts", icon: FileEdit, badge: draftCount > 0 ? draftCount : null },
-    { id: "Published", label: "Published", icon: Globe, badge: publishedCount > 0 ? publishedCount : null },
-    { id: "Favorites", label: "Favorites", icon: Bookmark, badge: favoriteCount > 0 ? favoriteCount : null },
-    { id: "Shared", label: "Shared", icon: Share2, badge: sharedCount > 0 ? sharedCount : null },
-    { id: "Archive", label: "Archive", icon: Archive, badge: archivedCount > 0 ? archivedCount : null },
-    { id: "Trash", label: "Trash", icon: Trash2, badge: trashCount > 0 ? trashCount : null },
+  // Quick views (reference: Starred / Archive / Trash with real counts). Also note drop targets.
+  const quickViews = [
+    { id: "Favorites", label: "Starred", icon: Star, count: quick.starred },
+    { id: "Archive", label: "Archive", icon: Archive, count: quick.archived },
+    { id: "Trash", label: "Trash", icon: Trash2, count: quick.trashed },
   ];
+  // Remaining built-in views, kept in a collapsible "Views" group so no navigation is lost.
+  const moreViews = [
+    { id: "Dashboard", label: "Home", icon: Home, count: 0 },
+    { id: "All Notes", label: "All notes", icon: FileText, count: totalNotesCount },
+    { id: "Pinned", label: "Pinned", icon: Pin, count: pinnedCount },
+    { id: "Drafts", label: "Drafts", icon: FileEdit, count: draftCount },
+    { id: "Published", label: "Published", icon: Globe, count: publishedCount },
+    { id: "Shared", label: "Shared", icon: Share2, count: sharedCount },
+  ];
+
+  // Tree model: only expanded nodes are materialised; notes per folder are capped.
+  const treeIndex = useMemo(() => buildTreeIndex(folders, notes), [folders, notes]);
+  const treeRows = useMemo(
+    () =>
+      flattenTree({
+        workspaces,
+        activeWorkspaceId,
+        index: treeIndex,
+        isExpanded: expansion.get,
+        showAll,
+        creatingIn: creatingInParentId ?? null,
+      }),
+    [workspaces, activeWorkspaceId, treeIndex, expansion.get, showAll, creatingInParentId],
+  );
+  const activeNoteFolderId = useMemo(
+    () => (activeNoteId ? notes.find((n) => n.id === activeNoteId)?.folder ?? null : null),
+    [notes, activeNoteId],
+  );
+  const recent = useMemo(() => (recentNotes ?? []).filter((n) => !n.isTrashed).slice(0, RECENT_LIMIT), [recentNotes]);
 
   // Dismiss context menus on outer click
   useEffect(() => {
@@ -310,12 +305,35 @@ function Sidebar({
     if (onMobileClose) onMobileClose();
   };
 
+  const openNote = (id: string) => {
+    if (onOpenNote) onOpenNote(id);
+    else setActiveNoteId(id);
+    if (onMobileClose) onMobileClose();
+  };
+
+  const browseAll = () => {
+    if (onBrowseAll) {
+      onBrowseAll();
+      if (onMobileClose) onMobileClose();
+    } else handleSelectNav("All Notes");
+  };
+
+  const createWorkspace = () => {
+    const wsName = prompt("Enter new workspace name:");
+    if (wsName && wsName.trim()) {
+      onCreateWorkspace(wsName.trim(), "Personal", "");
+    }
+  };
+
   // Folder creation triggering
   const handleTriggerNewFolder = (parentId: string | undefined) => {
     setCreatingInParentId(parentId || "root");
     setNewFolderName("");
     setNewFolderColor(AVAILABLE_COLORS[Math.floor(Math.random() * AVAILABLE_COLORS.length)]);
     setNewFolderIcon("");
+    // Make sure the draft row is visible.
+    expansion.set(wsKey(activeWorkspaceId), true);
+    if (isSidebarCollapsed) setIsSidebarCollapsed(false);
   };
 
   const handleSaveNewFolder = (parentId: string | undefined) => {
@@ -334,12 +352,13 @@ function Sidebar({
       return;
     }
 
-    const createdId = onNewFolder(trimmed, parentId, newFolderColor, newFolderIcon);
+    onNewFolder(trimmed, parentId, newFolderColor, newFolderIcon);
     setCreatingInParentId(null);
-    
-    // Automatically focus and expand the parent if nested
+
+    // Automatically expand the parent if nested
     if (parentId) {
       onUpdateFolderExpanded(parentId, true);
+      expansion.set(folderKey(parentId), true);
     }
   };
 
@@ -379,7 +398,7 @@ function Sidebar({
     }
 
     onRenameFolder(folderId, trimmed);
-    
+
     // Also save color/emoji if updated
     const updatedFolders = folders.map((f) =>
       f.id === folderId ? { ...f, name: trimmed, color: editingFolderColor, icon: editingFolderIcon } : f
@@ -419,7 +438,7 @@ function Sidebar({
       // Show rich options dialog
       setDeleteConfirmFolderId(folderId);
       setDeleteMode("uncategorize");
-      
+
       // Select first eligible target folder that isn't the deleted folder or its descendants
       const getDescendants = (fid: string): string[] => {
         const direct = folders.filter((f) => f.parentId === fid).map((f) => f.id);
@@ -516,7 +535,7 @@ function Sidebar({
     }
   };
 
-  // Drop folder onto "Folders" header to move it back to root level
+  // Drop folder onto the "Workspace" section (outside any folder) to move it back to root level
   const handleDragOverHeader = (e: React.DragEvent) => {
     e.preventDefault();
   };
@@ -539,7 +558,7 @@ function Sidebar({
   };
 
   // Long-press Touch events simulation for mobile Context Menu
-  let touchTimerRef = useRef<any>(null);
+  const touchTimerRef = useRef<any>(null);
   const handleTouchStart = (e: React.TouchEvent, folderId: string) => {
     const touch = e.touches[0];
     const clientX = touch.clientX;
@@ -556,181 +575,162 @@ function Sidebar({
     }
   };
 
-  // Recursive render of nested Folder tree nodes
-  const renderFolderTree = (parentId: string | undefined, depth: number = 0): React.ReactNode => {
-    const currentLevel = folders.filter((f) => f.parentId === parentId);
-
-    const swatches = (current: string, set: (c: string) => void) => (
-      <div className="flex gap-1.5 py-1" role="group" aria-label="Folder color">
-        {AVAILABLE_COLORS.map((col) => (
-          <button
-            key={col}
-            type="button"
-            aria-label={`Color ${col}`}
-            aria-pressed={current === col}
-            onClick={() => set(col)}
-            className="h-4 w-4 rounded-full outline-offset-2 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-accent"
-            style={{ backgroundColor: col, outline: current === col ? `2px solid ${col}` : undefined }}
-          />
-        ))}
-      </div>
-    );
-    return (
-      <div className="flex w-full flex-col gap-px">
-        {currentLevel.map((folder) => {
-          const isSelected = activeFolder === folder.id && activeTag === null;
-          const folderCount = notes.filter((n) => n.folder === folder.id && !n.isTrashed && !n.isArchived).length;
-          const isExpanded = folder.isExpanded ?? false;
-          const hasChildren = folders.some((f) => f.parentId === folder.id);
-          const isEditing = editingFolderId === folder.id;
-          const isTargetedDrag = dragOverFolderId === folder.id;
-
-          return (
-            <div key={folder.id} className="flex w-full flex-col">
-              <div
-                onContextMenu={(e) => handleFolderContextMenu(e, folder.id)}
-                onTouchStart={(e) => handleTouchStart(e, folder.id)}
-                onTouchEnd={handleTouchEnd}
-                draggable
-                onDragStart={(e) => handleDragStartFolder(e, folder.id)}
-                onDragOver={(e) => handleDragOverFolder(e, folder.id)}
-                onDragLeave={handleDragLeaveFolder}
-                onDrop={(e) => handleDropOnFolder(e, folder.id)}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  handleTriggerRename(folder);
-                }}
-                className={`group relative flex min-h-10 items-center justify-between rounded-md pr-1 text-[13px] transition-colors md:min-h-8 ${
-                  isSelected
-                    ? "bg-nav-selected font-medium text-nav-selected-fg"
-                    : isTargetedDrag
-                    ? "bg-nav-active outline-1 outline-dashed outline-accent"
-                    : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
-                }`}
-                style={{ paddingLeft: `${depth * 12 + 2}px` }}
-              >
-                {hasChildren ? (
-                  <button
-                    type="button"
-                    aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
-                    aria-expanded={isExpanded}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateFolderExpanded(folder.id, !isExpanded);
-                    }}
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-nav-muted hover:bg-nav-hover hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
-                  >
-                    {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  </button>
-                ) : (
-                  <span className="h-6 w-6 shrink-0" aria-hidden />
-                )}
-
-                {isEditing ? (
-                  <div className="z-20 flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-line bg-raised p-1.5 shadow-soft" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        aria-label="Folder name"
-                        value={editingFolderName}
-                        onChange={(e) => setEditingFolderName(e.target.value)}
-                        onKeyDown={(e) => handleRenameKeyDown(e, folder.id)}
-                        autoFocus
-                        className="h-7 w-full min-w-0 rounded border border-line bg-panel px-1.5 text-[13px] text-fg outline-none focus:border-accent"
-                      />
-                      <IconButton label="Save folder" size="sm" variant="primary" onClick={() => handleSaveRename(folder.id)}>
-                        <Check size={12} />
-                      </IconButton>
-                      <IconButton label="Cancel rename" size="sm" onClick={() => setEditingFolderId(null)}>
-                        <X size={12} />
-                      </IconButton>
-                    </div>
-                    {swatches(editingFolderColor, setEditingFolderColor)}
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectFolder(folder.id)}
-                    aria-current={isSelected ? "page" : undefined}
-                    className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:outline-2 focus-visible:outline-accent md:min-h-8"
-                  >
-                    <FolderIcon size={14} className="shrink-0 text-nav-muted" style={folder.color ? { color: folder.color } : undefined} aria-hidden />
-                    <span className="truncate">{folder.name}</span>
-                  </button>
-                )}
-
-                {!isEditing && (
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <span className="px-1 text-[11px] tabular-nums text-nav-muted group-hover:hidden">{folderCount > 0 ? folderCount : ""}</span>
-                    <button
-                      type="button"
-                      aria-label={`Folder actions for ${folder.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleFolderContextMenu(e, folder.id);
-                      }}
-                      className="flex h-6 w-6 items-center justify-center rounded text-nav-muted hover:bg-nav-active hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent md:hidden md:group-hover:flex"
-                    >
-                      <MoreVertical size={13} />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {isExpanded && hasChildren && <div className="w-full">{renderFolderTree(folder.id, depth + 1)}</div>}
-            </div>
-          );
-        })}
-
-        {creatingInParentId === (parentId || "root") && (
-          <div
-            style={{ marginLeft: `${(parentId ? depth + 1 : depth) * 12 + 2}px` }}
-            className="my-1 flex flex-col gap-1 rounded-md border border-line bg-raised p-2 shadow-soft"
-          >
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                aria-label="New folder name"
-                value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
-                onKeyDown={(e) => handleNewFolderKeyDown(e, parentId)}
-                placeholder="Folder name"
-                autoFocus
-                className="h-7 w-full min-w-0 rounded border border-line bg-panel px-1.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
-              />
-              <IconButton label="Create folder" size="sm" variant="primary" onClick={() => handleSaveNewFolder(parentId)}>
-                <Check size={12} />
-              </IconButton>
-              <IconButton label="Cancel new folder" size="sm" onClick={() => setCreatingInParentId(null)}>
-                <X size={12} />
-              </IconButton>
-            </div>
-            {swatches(newFolderColor, setNewFolderColor)}
-          </div>
-        )}
-      </div>
-    );
+  // ---- Tree wiring ----
+  const onTreeToggle = (row: TreeRow, expand: boolean) => {
+    if (row.kind === "workspace") {
+      if (!row.isActive) {
+        if (expand) setActiveWorkspaceId(row.workspace.id);
+        expansion.set(row.key, expand);
+        return;
+      }
+      expansion.set(row.key, expand);
+    } else if (row.kind === "folder") {
+      expansion.set(row.key, expand);
+      onUpdateFolderExpanded(row.folder.id, expand);
+    }
   };
 
-  const collapsed = isSidebarCollapsed;
-  const userName = currentUserEmail ? currentUserEmail.split("@")[0] : "Account";
-  const sectionHeader = (label: string, open: boolean, toggle: () => void, action?: React.ReactNode) => (
-    <div className="flex items-center justify-between px-2 pb-1 pt-3">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="flex items-center gap-1 rounded text-[11px] font-medium text-nav-muted outline-none hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        <ChevronRight size={11} className={`transition-transform ${open ? "rotate-90" : ""}`} aria-hidden />
-        {label}
-      </button>
-      {action}
+  const onTreeActivate = (row: TreeRow) => {
+    switch (row.kind) {
+      case "workspace":
+        if (!row.isActive) {
+          setActiveWorkspaceId(row.workspace.id);
+          expansion.set(row.key, true);
+        } else onTreeToggle(row, !row.expanded);
+        break;
+      case "folder":
+        if (row.expandable && !row.expanded) onTreeToggle(row, true);
+        handleSelectFolder(row.folder.id);
+        break;
+      case "note":
+        openNote(row.note.id);
+        break;
+      case "more":
+        setShowAll((s) => new Set(s).add(row.folderId));
+        break;
+    }
+  };
+
+  const folderRowProps = (folder: Folder): React.HTMLAttributes<HTMLDivElement> => ({
+    onContextMenu: (e) => handleFolderContextMenu(e, folder.id),
+    onTouchStart: (e) => handleTouchStart(e, folder.id),
+    onTouchEnd: handleTouchEnd,
+    draggable: true,
+    onDragStart: (e) => handleDragStartFolder(e, folder.id),
+    onDragOver: (e) => handleDragOverFolder(e, folder.id),
+    onDragLeave: handleDragLeaveFolder,
+    onDrop: (e) => handleDropOnFolder(e, folder.id),
+    onDoubleClick: (e) => {
+      e.stopPropagation();
+      handleTriggerRename(folder);
+    },
+  });
+
+  const workspaceActions = (w: Workspace): MenuEntry[] => [
+    { id: "pin", label: w.isPinned ? "Unpin workspace" : "Pin workspace", icon: <Pin size={14} />, onSelect: () => onTogglePinWorkspace(w.id) },
+    {
+      id: "fav",
+      label: w.isFavorite ? "Remove from favorites" : "Add to favorites",
+      icon: <Star size={14} />,
+      onSelect: () => onToggleFavoriteWorkspace(w.id),
+    },
+    ...(w.id === activeWorkspaceId
+      ? [{ id: "folder", label: "New folder", icon: <FolderPlus size={14} />, onSelect: () => handleTriggerNewFolder(undefined) }]
+      : []),
+    ...(workspaces.length > 1 && onDeleteWorkspace
+      ? ([
+          "separator",
+          {
+            id: "delete",
+            label: "Delete workspace",
+            icon: <Trash size={14} />,
+            danger: true,
+            onSelect: () => {
+              if (confirm(`Are you sure you want to delete workspace "${w.name}"? All folders and notes inside it will be permanently deleted.`)) {
+                onDeleteWorkspace(w.id);
+              }
+            },
+          },
+        ] as MenuEntry[])
+      : []),
+  ];
+
+  const swatches = (current: string, set: (c: string) => void) => (
+    <div className="flex gap-1.5 py-1" role="group" aria-label="Folder color">
+      {AVAILABLE_COLORS.map((col) => (
+        <button
+          key={col}
+          type="button"
+          aria-label={`Color ${col}`}
+          aria-pressed={current === col}
+          onClick={() => set(col)}
+          className="h-4 w-4 rounded-full outline-offset-2 transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-accent"
+          style={{ backgroundColor: col, outline: current === col ? `2px solid ${col}` : undefined }}
+        />
+      ))}
     </div>
   );
 
-  const rowBase =
-    "group flex min-h-10 w-full items-center rounded-md px-2 text-[13px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent md:min-h-8";
+  const renderFolderEditor = (folder: Folder) => (
+    <div className="z-20 flex min-w-0 flex-1 flex-col gap-1 rounded-md border border-line bg-raised p-1.5 shadow-soft" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center gap-1.5">
+        <input
+          type="text"
+          aria-label="Folder name"
+          value={editingFolderName}
+          onChange={(e) => setEditingFolderName(e.target.value)}
+          onKeyDown={(e) => handleRenameKeyDown(e, folder.id)}
+          autoFocus
+          className="h-7 w-full min-w-0 rounded border border-line bg-panel px-1.5 text-[13px] text-fg outline-none focus:border-accent"
+        />
+        <IconButton label="Save folder" size="sm" variant="primary" onClick={() => handleSaveRename(folder.id)}>
+          <Check size={12} />
+        </IconButton>
+        <IconButton label="Cancel rename" size="sm" onClick={() => setEditingFolderId(null)}>
+          <X size={12} />
+        </IconButton>
+      </div>
+      {swatches(editingFolderColor, setEditingFolderColor)}
+    </div>
+  );
+
+  const renderDraft = (parentId: string | undefined) => (
+    <div className="flex flex-col gap-1 rounded-md border border-line bg-raised p-2 shadow-soft">
+      <div className="flex items-center gap-1.5">
+        <input
+          type="text"
+          aria-label="New folder name"
+          value={newFolderName}
+          onChange={(e) => setNewFolderName(e.target.value)}
+          onKeyDown={(e) => handleNewFolderKeyDown(e, parentId)}
+          placeholder="Folder name"
+          autoFocus
+          className="h-7 w-full min-w-0 rounded border border-line bg-panel px-1.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle focus:border-accent"
+        />
+        <IconButton label="Create folder" size="sm" variant="primary" onClick={() => handleSaveNewFolder(parentId)}>
+          <Check size={12} />
+        </IconButton>
+        <IconButton label="Cancel new folder" size="sm" onClick={() => setCreatingInParentId(null)}>
+          <X size={12} />
+        </IconButton>
+      </div>
+      {swatches(newFolderColor, setNewFolderColor)}
+    </div>
+  );
+
+  // Focus the first item when the folder actions menu opens (keyboard users open it with Shift+F10).
+  const ctxMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contextMenuFolderId) ctxMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+  }, [contextMenuFolderId]);
+
+  const onFolderActions = useCallback((folderId: string, pos: { x: number; y: number }) => {
+    setContextMenuFolderId(folderId);
+    setContextMenuPosition(pos);
+  }, []);
+
+  const collapsed = isSidebarCollapsed;
+  const userName = currentUserEmail ? currentUserEmail.split("@")[0] : "Account";
 
   const profileItems: MenuEntry[] = [
     { id: "settings", label: "Settings", icon: <Settings size={14} />, onSelect: () => onOpenSettings() },
@@ -738,7 +738,7 @@ function Sidebar({
     ...(onOpenShortcuts ? [{ id: "shortcuts", label: "Keyboard shortcuts", shortcut: "?", icon: <Keyboard size={14} />, onSelect: () => onOpenShortcuts() }] : []),
     "separator",
     { id: "agents", label: "Agent Studio", icon: <Bot size={14} />, onSelect: () => navigate("/org/org-aura-main/agents") },
-    { id: "workflows", label: "Workflow Studio", icon: <Workflow size={14} />, onSelect: () => navigate("/org/org-aura-main/workflows") },
+    { id: "workflows", label: "Workflow Studio", icon: <Workflow size={14} />, onSelect: () => navigate("/workflows") },
     { id: "org", label: "Organization Hub", icon: <Building2 size={14} />, onSelect: () => navigate("/org/org-aura-main") },
     { id: "admin", label: "Admin console", icon: <Shield size={14} />, onSelect: () => navigate("/org/org-aura-main/admin") },
     { id: "network", label: "System diagnostics", icon: <Activity size={14} />, onSelect: () => navigate("/network-status") },
@@ -791,301 +791,217 @@ function Sidebar({
     </label>
   );
 
+  /** Quick view row (Starred / Archive / Trash): selectable, note drop target, right-aligned real count. */
+  const viewRow = (item: { id: string; label: string; icon: React.ComponentType<any>; count: number }, dropTarget: boolean) => {
+    const isActive = activeFolder === item.id && activeTag === null;
+    const isTargetedDrag = dragOverNavId === item.id;
+    return (
+      <button
+        id={`nav-item-${item.id.toLowerCase().replace(" ", "-")}`}
+        key={item.id}
+        type="button"
+        aria-current={isActive ? "page" : undefined}
+        onClick={() => handleSelectNav(item.id)}
+        {...(dropTarget
+          ? { onDragOver: (e: React.DragEvent) => handleDragOverNav(e, item.id), onDragLeave: handleDragLeaveNav, onDrop: (e: React.DragEvent) => handleDropOnNav(e, item.id) }
+          : {})}
+        className={cn(NAV_ROW, isActive ? NAV_SELECTED : isTargetedDrag ? "bg-nav-active outline-1 outline-dashed outline-accent" : NAV_IDLE)}
+      >
+        <item.icon size={16} aria-hidden className={cn("shrink-0", isActive ? "" : "text-nav-muted")} />
+        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {item.count > 0 && <span className="shrink-0 text-[13px] tabular-nums text-nav-muted">{item.count}</span>}
+      </button>
+    );
+  };
+
+  const viewsOpen = sectionOpen("views", false);
+  const tagsOpen = sectionOpen("tags", false);
+  const recentOpen = sectionOpen("recent", true);
+  const treeOpen = sectionOpen("workspace", true);
+
   return (
     <motion.div
       id="sidebar-container"
-      animate={{ width: collapsed ? 56 : 240 }}
+      animate={{ width: collapsed ? 60 : EXPANDED_WIDTH }}
       transition={{ duration: 0.16, ease: "easeOut" }}
-      className="relative flex h-full max-w-full shrink-0 select-none flex-col border-r border-nav-line bg-nav pt-[env(safe-area-inset-top)] text-nav-muted"
+      className="relative flex h-full max-w-full shrink-0 select-none flex-col bg-nav pt-[env(safe-area-inset-top)] text-nav-fg"
     >
-      {/* Brand + collapse */}
-      <div className={`flex h-12 shrink-0 items-center px-2.5 ${collapsed ? "justify-center" : "justify-between"}`}>
-        {collapsed ? <LogoMark size={22} /> : <Logo size={22} />}
-        {!collapsed && (
-          <IconButton id="sidebar-collapse-btn" label="Collapse sidebar" size="sm" onClick={() => setIsSidebarCollapsed(true)} className="hidden md:inline-flex !text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
-            <ChevronLeft size={15} />
-          </IconButton>
-        )}
-      </div>
-      {collapsed && (
-        <div className="flex justify-center pb-1">
-          <IconButton id="sidebar-collapse-btn" label="Expand sidebar" size="sm" onClick={() => setIsSidebarCollapsed(false)} className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
-            <ChevronRight size={15} />
-          </IconButton>
-        </div>
-      )}
-
-      {/* Workspace switcher */}
-      <div id="workspace-switcher-section" className="shrink-0 px-2 pb-2">
-        <div ref={workspaceMenuRef} className="relative">
-          <button
-            id="workspace-dropdown-btn"
-            type="button"
-            aria-haspopup="listbox"
-            aria-expanded={isWorkspaceOpen}
-            aria-label={`Workspace: ${activeWorkspace?.name ?? "none"}. Switch workspace`}
-            onClick={() => setIsWorkspaceOpen(!isWorkspaceOpen)}
-            className={`flex min-h-10 w-full items-center gap-2 rounded-md border border-nav-line p-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent ${
-              collapsed ? "justify-center" : "justify-between"
-            }`}
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Avatar name={activeWorkspace?.name || "Workspace"} size={24} />
-              {!collapsed && (
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-[13px] font-medium leading-tight text-nav-fg">{activeWorkspace?.name}</span>
-                  <span className="truncate text-[11px] leading-tight text-nav-muted">{activeWorkspace?.type}</span>
-                </span>
-              )}
-            </span>
-            {!collapsed && <ChevronsUpDown size={13} className="shrink-0 text-nav-muted" aria-hidden />}
-          </button>
-
-          {isWorkspaceOpen && (
-            <div
-              role="listbox"
-              aria-label="Workspaces"
-              className={`absolute z-50 mt-1 flex flex-col gap-0.5 rounded-lg border border-line bg-raised p-1 shadow-pop ${
-                collapsed ? "left-full top-0 ml-2 w-60" : "left-0 right-0 top-full"
-              }`}
-            >
-              <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-fg-subtle">Switch workspace</div>
-              <div className="no-scrollbar flex max-h-60 flex-col gap-0.5 overflow-y-auto">
-                {workspaces.map((w) => {
-                  const isActive = w.id === activeWorkspaceId;
-                  return (
-                    <div
-                      key={w.id}
-                      className={`group/item flex items-center justify-between rounded-md pr-1 ${isActive ? "bg-accent-soft" : "hover:bg-hover"}`}
-                    >
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={isActive}
-                        onClick={() => {
-                          setActiveWorkspaceId(w.id);
-                          setIsWorkspaceOpen(false);
-                          if (onMobileClose) onMobileClose();
-                        }}
-                        className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] text-fg outline-none focus-visible:outline-2 focus-visible:outline-accent md:min-h-8"
-                      >
-                        <Avatar name={w.name} size={18} />
-                        <span className="truncate">{w.name}</span>
-                        {isActive && <Check size={13} className="ml-auto shrink-0 text-accent" aria-hidden />}
-                      </button>
-                      <div className="flex shrink-0 items-center opacity-100 focus-within:opacity-100 md:opacity-0 md:group-hover/item:opacity-100">
-                        <IconButton
-                          label={w.isPinned ? `Unpin ${w.name}` : `Pin ${w.name}`}
-                          size="sm"
-                          onClick={() => onTogglePinWorkspace(w.id)}
-                          className={w.isPinned ? "!text-accent" : ""}
-                        >
-                          <Pin size={12} className={w.isPinned ? "fill-accent" : ""} />
-                        </IconButton>
-                        <IconButton
-                          label={w.isFavorite ? `Unfavorite ${w.name}` : `Favorite ${w.name}`}
-                          size="sm"
-                          onClick={() => onToggleFavoriteWorkspace(w.id)}
-                          className={w.isFavorite ? "!text-warning" : ""}
-                        >
-                          <Star size={12} className={w.isFavorite ? "fill-warning" : ""} />
-                        </IconButton>
-                        {workspaces.length > 1 && (
-                          <IconButton
-                            label={`Delete workspace ${w.name}`}
-                            size="sm"
-                            className="!text-danger"
-                            onClick={() => {
-                              if (confirm(`Are you sure you want to delete workspace "${w.name}"? All folders and notes inside it will be permanently deleted.`)) {
-                                if (onDeleteWorkspace) onDeleteWorkspace(w.id);
-                              }
-                            }}
-                          >
-                            <Trash size={12} />
-                          </IconButton>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="my-1 h-px bg-line" />
-
-              <button
-                type="button"
-                onClick={() => {
-                  const wsName = prompt("Enter new workspace name:");
-                  if (wsName && wsName.trim()) {
-                    onCreateWorkspace(wsName.trim(), "Personal", "");
-                  }
-                  setIsWorkspaceOpen(false);
-                }}
-                className="flex min-h-10 w-full items-center gap-2 rounded-md px-2 text-[13px] font-medium text-accent outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent md:min-h-8"
-              >
-                <Plus size={14} aria-hidden />
-                <span>Create workspace</span>
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Primary actions */}
-      <div id="quick-actions-section" className="flex shrink-0 flex-col gap-1.5 px-2 pb-2">
+      {/* Top row: brand left, search / new note / collapse toggle right */}
+      <div className={cn("flex h-12 shrink-0 items-center px-2.5", collapsed ? "justify-center" : "justify-between")}>
         {collapsed ? (
-          <IconButton id="new-note-sidebar-btn" label="New note" variant="primary" onClick={onNewNote} className="mx-auto">
-            <Plus size={15} />
-          </IconButton>
+          <RailButton id="sidebar-collapse-btn" label="Expand sidebar" onClick={() => setIsSidebarCollapsed(false)}>
+            <PanelLeftOpen size={16} />
+          </RailButton>
         ) : (
-          <Button id="new-note-sidebar-btn" variant="primary" onClick={onNewNote} leadingIcon={<Plus size={14} />} className="w-full !justify-start">
-            New note
-          </Button>
-        )}
-        {collapsed ? (
-          <IconButton id="cmd-palette-sidebar-btn" label="Search and commands" onClick={onOpenCommandPalette} onMouseEnter={() => onPrefetch?.("palette")} className="mx-auto !text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
-            <Search size={15} />
-          </IconButton>
-        ) : (
-          <button
-            id="cmd-palette-sidebar-btn"
-            type="button"
-            onClick={onOpenCommandPalette}
-            onMouseEnter={() => onPrefetch?.("palette")}
-            onFocus={() => onPrefetch?.("palette")}
-            className="flex h-8 w-full items-center justify-between rounded-md border border-nav-line px-2.5 text-[13px] text-nav-muted outline-none transition-colors hover:bg-nav-hover hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <span className="flex items-center gap-2">
-              <Search size={13} aria-hidden />
-              Search
+          <>
+            <span className="pl-1">
+              <Logo size={20} />
             </span>
             <span className="flex items-center gap-0.5">
-              <Kbd>Ctrl</Kbd>
-              <Kbd>K</Kbd>
+              <IconButton
+                id="cmd-palette-sidebar-btn"
+                label="Search and commands (Ctrl+K)"
+                size="sm"
+                onClick={onOpenCommandPalette}
+                onMouseEnter={() => onPrefetch?.("palette")}
+                onFocus={() => onPrefetch?.("palette")}
+                className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg"
+              >
+                <Search size={16} />
+              </IconButton>
+              <IconButton id="new-note-sidebar-btn" label="New note" size="sm" onClick={onNewNote} className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
+                <Plus size={16} />
+              </IconButton>
+              <IconButton
+                id="sidebar-collapse-btn"
+                label="Collapse sidebar"
+                size="sm"
+                onClick={() => setIsSidebarCollapsed(true)}
+                className="hidden md:inline-flex !text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg"
+              >
+                <PanelLeftClose size={16} />
+              </IconButton>
             </span>
-          </button>
+          </>
         )}
       </div>
 
-      {/* Navigation */}
-      <nav id="main-navigation-section" aria-label="Notes navigation" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2">
-        <div className="flex flex-col gap-px">
-          {mainNavItems.map((item) => {
-            const isActive = activeFolder === item.id && activeTag === null;
-            const isTargetedDrag = dragOverNavId === item.id;
-            return (
-              <button
-                id={`nav-item-${item.id.toLowerCase().replace(" ", "-")}`}
-                key={item.id}
-                type="button"
-                title={collapsed ? item.label : undefined}
-                aria-label={collapsed ? item.label : undefined}
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => handleSelectNav(item.id)}
-                onDragOver={(e) => handleDragOverNav(e, item.id)}
-                onDragLeave={handleDragLeaveNav}
-                onDrop={(e) => handleDropOnNav(e, item.id)}
-                className={`${rowBase} ${collapsed ? "justify-center" : "justify-between"} ${
-                  isActive
-                    ? "bg-nav-selected font-medium text-nav-selected-fg"
-                    : isTargetedDrag
-                    ? "bg-nav-active outline-1 outline-dashed outline-accent"
-                    : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <item.icon size={15} className={isActive ? "text-nav-selected-fg" : "text-nav-muted group-hover:text-nav-fg"} aria-hidden />
-                  {!collapsed && <span>{item.label}</span>}
-                </span>
-                {!collapsed && item.badge !== null && (
-                  <span className="text-[11px] tabular-nums text-nav-muted">{item.badge}</span>
-                )}
+      {collapsed ? (
+        /* Collapsed: icon rail with tooltips */
+        <nav id="main-navigation-section" aria-label="Notes navigation" className="no-scrollbar flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-2 pb-2">
+          <RailButton id="cmd-palette-sidebar-btn" label="Search and commands" onClick={onOpenCommandPalette} onMouseEnter={() => onPrefetch?.("palette")}>
+            <Search size={16} />
+          </RailButton>
+          <RailButton id="new-note-sidebar-btn" label="New note" onClick={onNewNote}>
+            <Plus size={16} />
+          </RailButton>
+          <div className="my-1 h-px w-6 bg-nav-line" aria-hidden />
+          {quickViews.map((v) => (
+            <RailButton
+              key={v.id}
+              label={v.count > 0 ? `${v.label} (${v.count})` : v.label}
+              active={activeFolder === v.id && activeTag === null}
+              onClick={() => handleSelectNav(v.id)}
+              onDragOver={(e) => handleDragOverNav(e, v.id)}
+              onDragLeave={handleDragLeaveNav}
+              onDrop={(e) => handleDropOnNav(e, v.id)}
+            >
+              <v.icon size={16} />
+            </RailButton>
+          ))}
+          {onOpenNotifications && (
+            <RailButton
+              label={notificationCount > 0 ? `Notifications (${notificationCount})` : "Notifications"}
+              dot={notificationCount > 0}
+              onClick={onOpenNotifications}
+            >
+              <Bell size={16} />
+            </RailButton>
+          )}
+          <RailButton label="Settings" onClick={onOpenSettings} onMouseEnter={() => onPrefetch?.("settings")}>
+            <Settings size={16} />
+          </RailButton>
+          <div className="my-1 h-px w-6 bg-nav-line" aria-hidden />
+          {workspaces.map((w) => (
+            <RailButton key={w.id} label={w.name} active={w.id === activeWorkspaceId} aria-current={w.id === activeWorkspaceId ? "true" : undefined} onClick={() => setActiveWorkspaceId(w.id)}>
+              <WorkspaceGlyph id={w.id} name={w.name} size={20} />
+            </RailButton>
+          ))}
+          <RailButton label="Browse all" active={!onBrowseAll && activeFolder === "All Notes" && activeTag === null} onClick={browseAll}>
+            <LayoutGrid size={16} />
+          </RailButton>
+          <SharedWithMeSection collapsed />
+        </nav>
+      ) : (
+        <nav id="main-navigation-section" aria-label="Notes navigation" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
+          {/* Quick views */}
+          <div className="flex flex-col gap-px">{quickViews.map((v) => viewRow(v, true))}</div>
+
+          {/* Notifications + Settings */}
+          <div className="mt-4 flex flex-col gap-px">
+            {onOpenNotifications && (
+              <button type="button" onClick={onOpenNotifications} className={cn(NAV_ROW, NAV_IDLE)}>
+                <Bell size={16} aria-hidden className="shrink-0 text-nav-muted" />
+                <span className="min-w-0 flex-1 truncate">Notifications</span>
+                <CountPill count={notificationCount} label={`${notificationCount} unread`} />
               </button>
-            );
-          })}
-        </div>
-
-        {/* Folders */}
-        {collapsed ? (
-          <div className="mt-3 flex flex-col items-center gap-1 border-t border-nav-line pt-3">
-            {folders.filter((f) => !f.parentId).map((folder) => {
-              const isSelected = activeFolder === folder.id && activeTag === null;
-              return (
-                <button
-                  key={folder.id}
-                  type="button"
-                  onClick={() => handleSelectFolder(folder.id)}
-                  title={folder.name}
-                  aria-label={`Folder ${folder.name}`}
-                  className={`flex h-10 w-10 items-center justify-center rounded-md text-[14px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                    isSelected ? "bg-nav-selected text-nav-selected-fg" : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
-                  }`}
-                >
-                  <FolderIcon size={15} style={folder.color ? { color: folder.color } : undefined} aria-hidden />
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div id="folders-section" onDragOver={handleDragOverHeader} onDrop={handleDropOnHeader}>
-            {sectionHeader(
-              "Folders",
-              foldersOpen,
-              () => setFoldersOpen(!foldersOpen),
-              <IconButton label="New folder" size="sm" className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg" onClick={() => handleTriggerNewFolder(undefined)}>
-                <FolderPlus size={13} />
-              </IconButton>,
             )}
-            {foldersOpen &&
-              (folders.length === 0 && creatingInParentId !== "root" ? (
-                <p className="px-2 py-1 text-[12px] text-nav-muted">No folders yet. Create one to organize notes.</p>
-              ) : (
-                renderFolderTree(undefined)
-              ))}
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              onMouseEnter={() => onPrefetch?.("settings")}
+              onFocus={() => onPrefetch?.("settings")}
+              className={cn(NAV_ROW, NAV_IDLE)}
+            >
+              <Settings size={16} aria-hidden className="shrink-0 text-nav-muted" />
+              <span className="min-w-0 flex-1 truncate">Settings</span>
+            </button>
           </div>
-        )}
 
-        {/* Smart folders */}
-        {!collapsed && smartFolders && onSaveSmartFolder && onDeleteSmartFolder && (
-          <SmartFoldersSection
-            smartFolders={smartFolders}
-            notes={notes}
-            folders={folders}
-            activeFolder={activeFolder}
-            onSelect={handleSelectFolder}
-            onSave={onSaveSmartFolder}
-            onDelete={onDeleteSmartFolder}
-          />
-        )}
-
-        {/* Tags */}
-        {collapsed ? (
-          tags.length > 0 && (
-            <div className="mt-3 flex flex-col items-center gap-1 border-t border-nav-line pt-3">
-              {tags.map((tag) => {
-                const isSelected = activeTag === tag;
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => handleSelectTag(tag)}
-                    title={`Tag: #${tag}`}
-                    aria-label={`Tag ${tag}`}
-                    aria-pressed={isSelected}
-                    className={`flex h-10 w-10 items-center justify-center rounded-md text-[13px] outline-none transition-colors focus-visible:outline-2 focus-visible:outline-accent ${
-                      isSelected ? "bg-nav-selected text-nav-selected-fg" : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
-                    }`}
-                  >
-                    #
-                  </button>
-                );
-              })}
+          {/* Workspace tree */}
+          <div id="folders-section" className="mt-4" onDragOver={handleDragOverHeader} onDrop={handleDropOnHeader}>
+            <SectionLabel label="Workspace" open={treeOpen} onToggle={() => toggleSection("workspace", true)} />
+            {treeOpen && (
+              <WorkspaceTree
+                rows={treeRows}
+                activeNoteId={activeNoteId}
+                activeFolderId={activeTag === null ? activeFolder : null}
+                activeNoteFolderId={activeNoteFolderId}
+                editingFolderId={editingFolderId}
+                dragOverFolderId={dragOverFolderId}
+                onToggle={onTreeToggle}
+                onActivate={onTreeActivate}
+                folderRowProps={folderRowProps}
+                onFolderActions={onFolderActions}
+                workspaceActions={workspaceActions}
+                onNewFolder={() => handleTriggerNewFolder(undefined)}
+                renderFolderEditor={renderFolderEditor}
+                renderDraft={renderDraft}
+              />
+            )}
+            <div className="flex flex-col gap-px">
+              <button
+                type="button"
+                onClick={browseAll}
+                aria-current={!onBrowseAll && activeFolder === "All Notes" && activeTag === null ? "page" : undefined}
+                className={cn(NAV_ROW, !onBrowseAll && activeFolder === "All Notes" && activeTag === null ? NAV_SELECTED : NAV_IDLE)}
+              >
+                <LayoutGrid size={16} aria-hidden className="shrink-0 text-nav-muted" />
+                <span className="min-w-0 flex-1 truncate">Browse all</span>
+              </button>
+              <button type="button" onClick={createWorkspace} className={cn(NAV_ROW, "text-nav-muted hover:bg-nav-hover hover:text-nav-fg")}>
+                <Plus size={16} aria-hidden className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">New workspace</span>
+              </button>
             </div>
-          )
-        ) : (
-          topTags.length > 0 && (
-            <div id="tags-section">
-              {sectionHeader("Tags", tagsOpen, () => setTagsOpen(!tagsOpen))}
+          </div>
+
+          {/* Other built-in views */}
+          <div className="mt-3">
+            <SectionLabel label="Views" open={viewsOpen} onToggle={() => toggleSection("views", false)} />
+            {viewsOpen && <div className="flex flex-col gap-px">{moreViews.map((v) => viewRow(v, false))}</div>}
+          </div>
+
+          {/* Smart folders */}
+          {smartFolders && onSaveSmartFolder && onDeleteSmartFolder && (
+            <SmartFoldersSection
+              smartFolders={smartFolders}
+              notes={notes}
+              folders={folders}
+              activeFolder={activeFolder}
+              onSelect={handleSelectFolder}
+              onSave={onSaveSmartFolder}
+              onDelete={onDeleteSmartFolder}
+            />
+          )}
+
+          {/* Shared with me (features/sharing) */}
+          <SharedWithMeSection collapsed={false} />
+
+          {/* Tags */}
+          {topTags.length > 0 && (
+            <div id="tags-section" className="mt-3">
+              <SectionLabel label="Tags" open={tagsOpen} onToggle={() => toggleSection("tags", false)} />
               {tagsOpen && (
                 <div className="flex flex-col gap-px">
                   {topTags.map((tag) => {
@@ -1097,11 +1013,9 @@ function Sidebar({
                         type="button"
                         aria-pressed={isSelected}
                         onClick={() => handleSelectTag(tag)}
-                        className={`${rowBase} gap-2.5 ${
-                          isSelected ? "bg-nav-selected font-medium text-nav-selected-fg" : "text-nav-muted hover:bg-nav-hover hover:text-nav-fg"
-                        }`}
+                        className={cn(NAV_ROW, isSelected ? NAV_SELECTED : NAV_IDLE)}
                       >
-                        <Tag size={13} className={isSelected ? "text-nav-selected-fg" : "text-nav-muted"} aria-hidden />
+                        <Tag size={16} aria-hidden className={cn("shrink-0", isSelected ? "" : "text-nav-muted")} />
                         <span className="truncate">{tag}</span>
                       </button>
                     );
@@ -1109,30 +1023,37 @@ function Sidebar({
                 </div>
               )}
             </div>
-          )
-        )}
+          )}
 
-        {/* Workspace links */}
-        {!collapsed && (
-          <div className="mb-2">
-            {sectionHeader("Workspace", linksOpen, () => setLinksOpen(!linksOpen))}
-            {linksOpen && (
-              <div className="flex flex-col gap-px">
-                {[
-                  { to: "/org/org-aura-main", label: "Organization", icon: Building2 },
-                  { to: "/org/org-aura-main/agents", label: "Agent Studio", icon: Bot },
-                  { to: "/org/org-aura-main/workflows", label: "Workflows", icon: Workflow },
-                ].map((l) => (
-                  <Link key={l.to} to={l.to} className={`${rowBase} gap-2.5 text-nav-muted hover:bg-nav-hover hover:text-nav-fg`}>
-                    <l.icon size={15} className="text-nav-muted group-hover:text-nav-fg" aria-hidden />
-                    <span>{l.label}</span>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </nav>
+          {/* Recent notes */}
+          {recent.length > 0 && (
+            <div id="recent-notes-section" className="mt-3">
+              <SectionLabel label="Recent notes" open={recentOpen} onToggle={() => toggleSection("recent", true)} />
+              {recentOpen && (
+                <ul className="flex flex-col gap-px" aria-label="Recent notes">
+                  {recent.map((n) => {
+                    const selected = n.id === activeNoteId;
+                    return (
+                      <li key={n.id}>
+                        <button
+                          type="button"
+                          onClick={() => openNote(n.id)}
+                          aria-current={selected ? "true" : undefined}
+                          title={n.title || "Untitled note"}
+                          className={cn(NAV_ROW, selected ? NAV_SELECTED : NAV_IDLE)}
+                        >
+                          <span className="min-w-0 flex-1 truncate">{n.title?.trim() || "Untitled note"}</span>
+                          {n.isFavorite && <Star size={14} aria-label="Starred" className="shrink-0 fill-current text-warning" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+        </nav>
+      )}
 
       {/* Footer */}
       <div id="sidebar-footer" className="relative mt-auto shrink-0 border-t border-nav-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
@@ -1143,37 +1064,37 @@ function Sidebar({
         )}
 
         <div className="[&>div]:block [&>div]:w-full">
-        <Menu
-          align="start"
-          className={`bottom-full mb-1 mt-0 ${collapsed ? "w-56" : "w-[calc(240px-1rem)]"}`}
-          items={profileItems}
-          trigger={({ props }) => (
-            <button
-              id="user-profile-section"
-              type="button"
-              aria-label={`Account menu for ${userName}`}
-              {...props}
-              className={`flex min-h-10 items-center gap-2.5 rounded-md p-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent ${
-                collapsed ? "justify-center" : "w-full"
-              }`}
-            >
-              <span className="relative shrink-0">
-                <Avatar name={userName} size={26} />
-                <span
-                  className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-nav ${isOnline !== false ? "bg-success" : "bg-warning"}`}
-                  aria-hidden
-                />
-              </span>
-              {!collapsed && (
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] font-medium leading-tight text-nav-fg">{userName}</span>
-                  <span className="truncate text-[11px] leading-tight text-nav-muted">{currentUserEmail}</span>
+          <Menu
+            align="start"
+            className={`bottom-full mb-1 mt-0 ${collapsed ? "w-56" : "w-[calc(260px-1rem)]"}`}
+            items={profileItems}
+            trigger={({ props }) => (
+              <button
+                id="user-profile-section"
+                type="button"
+                aria-label={`Account menu for ${userName}`}
+                {...props}
+                className={`flex min-h-10 items-center gap-2.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent ${
+                  collapsed ? "justify-center" : "w-full"
+                }`}
+              >
+                <span className="relative shrink-0">
+                  <Avatar name={userName} size={26} />
+                  <span
+                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-nav ${isOnline !== false ? "bg-success" : "bg-warning"}`}
+                    aria-hidden
+                  />
                 </span>
-              )}
-              {!collapsed && <ChevronsUpDown size={13} className="shrink-0 text-nav-muted" aria-hidden />}
-            </button>
-          )}
-        />
+                {!collapsed && (
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-[13px] font-medium leading-tight text-nav-fg">{userName}</span>
+                    <span className="truncate text-[11px] leading-tight text-nav-muted">{currentUserEmail}</span>
+                  </span>
+                )}
+                {!collapsed && <ChevronsUpDown size={14} className="shrink-0 text-nav-muted" aria-hidden />}
+              </button>
+            )}
+          />
         </div>
       </div>
 
@@ -1185,6 +1106,18 @@ function Sidebar({
           className="fixed z-50 flex min-w-48 flex-col gap-px rounded-lg border border-line bg-raised p-1 shadow-pop"
           style={{ top: `${Math.min(contextMenuPosition.y, window.innerHeight - 190)}px`, left: `${Math.min(contextMenuPosition.x, window.innerWidth - 200)}px` }}
           onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setContextMenuFolderId(null);
+              return;
+            }
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            e.preventDefault();
+            const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+            const i = items.indexOf(document.activeElement as HTMLElement);
+            items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+          }}
+          ref={ctxMenuRef}
         >
           <button
             role="menuitem"
@@ -1238,11 +1171,11 @@ function Sidebar({
         </div>
       )}
 
-      {/* Safe deletion dialog */}
       <Dialog open={isAuraModeOpen} onClose={() => setIsAuraModeOpen(false)} title="Aura mode" description="Recolors the sidebar and accent. Light or dark is set separately in Settings." size="md">
         <AuraModePicker />
       </Dialog>
 
+      {/* Safe deletion dialog */}
       <Dialog
         open={!!deleteConfirmFolderId}
         onClose={() => setDeleteConfirmFolderId(null)}

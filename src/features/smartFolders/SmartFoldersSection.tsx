@@ -1,9 +1,10 @@
 /** Sidebar section listing smart folders with live counts, plus New / Edit actions. */
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Pencil, Plus, Sparkles } from "lucide-react";
+import { Pencil, Plus, Sparkles } from "lucide-react";
 import { IconButton, cn } from "../../ui";
 import { evaluateSmartFolder } from "../../core/smartFolders";
 import type { Note, Folder } from "../../types";
+import { NAV_ROW, SectionLabel } from "../sidebar/parts";
 import SmartFolderDialog from "./SmartFolderDialog";
 import { SMART_PREFIX, type SmartFolder } from "./store";
 
@@ -23,45 +24,41 @@ export default function SmartFoldersSection({ smartFolders, notes, folders, acti
   const [dialogOpen, setDialogOpen] = useState(false);
   const live = useMemo(() => notes.filter((n) => !n.isTrashed && !n.isArchived), [notes]);
   const counts = useMemo(() => new Map(smartFolders.map((f) => [f.id, evaluateSmartFolder(f.rule, live).length])), [smartFolders, live]);
-  const Chevron = open ? ChevronDown : ChevronRight;
 
   return (
     <div id="smart-folders-section" className="mt-3">
-      <div className="flex h-7 items-center justify-between px-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-          className="flex cursor-pointer items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-nav-muted hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <Chevron size={12} aria-hidden /> Smart folders
-        </button>
-        <IconButton label="New smart folder" size="sm" onClick={() => { setEditing(null); setDialogOpen(true); }}>
-          <Plus size={13} />
-        </IconButton>
-      </div>
+      <SectionLabel
+        label="Smart folders"
+        open={open}
+        onToggle={() => setOpen(!open)}
+        action={
+          <IconButton label="New smart folder" size="sm" className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg" onClick={() => { setEditing(null); setDialogOpen(true); }}>
+            <Plus size={16} />
+          </IconButton>
+        }
+      />
       {open && (
         smartFolders.length === 0 ? (
-          <p className="px-2 py-1 text-[12px] text-nav-muted">Save a rule (tags, dates, tasks...) as a live folder.</p>
+          <p className="px-2.5 py-1 text-[13px] text-nav-muted">Save a rule (tags, dates, tasks...) as a live folder.</p>
         ) : (
           <div className="flex flex-col gap-px">
             {smartFolders.map((f) => {
               const id = SMART_PREFIX + f.id;
               const on = activeFolder === id;
               return (
-                <div key={f.id} className={cn("group flex h-8 items-center rounded-md pr-1 max-md:h-10", on ? "bg-nav-selected" : "hover:bg-nav-hover")}>
+                <div key={f.id} className={cn("group flex h-9 items-center rounded-lg pr-1 transition-colors duration-150 max-md:h-10", on ? "bg-nav-selected" : "hover:bg-nav-hover")}>
                   <button
                     type="button"
                     aria-current={on ? "page" : undefined}
                     onClick={() => onSelect(id)}
-                    className={cn("flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-accent", on ? "font-medium text-nav-selected-fg" : "text-nav-muted group-hover:text-nav-fg")}
+                    className={cn(NAV_ROW, "flex-1 cursor-pointer hover:bg-transparent", on ? "text-nav-selected-fg" : "text-nav-fg")}
                   >
-                    <Sparkles size={13} aria-hidden className={on ? "text-nav-selected-fg" : "text-nav-muted"} />
-                    <span className="truncate">{f.name}</span>
-                    <span className="ml-auto text-[11px] tabular-nums text-nav-muted">{counts.get(f.id) ?? 0}</span>
+                    <Sparkles size={16} aria-hidden className={cn("shrink-0", on ? "" : "text-nav-muted")} />
+                    <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                    <span className="shrink-0 text-[13px] tabular-nums text-nav-muted">{counts.get(f.id) ?? 0}</span>
                   </button>
-                  <IconButton label={`Edit ${f.name}`} size="sm" className="opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100" onClick={() => { setEditing(f); setDialogOpen(true); }}>
-                    <Pencil size={12} />
+                  <IconButton label={`Edit ${f.name}`} size="sm" className="!text-nav-muted hover:!bg-nav-active hover:!text-nav-fg opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100" onClick={() => { setEditing(f); setDialogOpen(true); }}>
+                    <Pencil size={14} />
                   </IconButton>
                 </div>
               );

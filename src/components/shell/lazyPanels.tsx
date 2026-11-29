@@ -21,6 +21,7 @@ const loaders = {
   importer: once(() => import("../../features/import/ImportPanel")),
   history: once(() => import("../views/VersionHistoryDrawer")),
   ink: once(() => import("./SketchDialog")),
+  board: once(() => import("../../features/board/BoardView")),
 };
 
 export type PanelId = keyof typeof loaders;
@@ -44,6 +45,7 @@ export const LazyCommandPalette = lazy(loaders.palette);
 export const LazyImportPanel = lazy(loaders.importer);
 export const LazyVersionHistoryDrawer = lazy(loaders.history);
 export const LazySketchDialog = lazy(loaders.ink);
+export const LazyBoardView = lazy(loaders.board);
 
 // ---- Suspense fallbacks (shapes match the real panels so nothing jumps) ----
 
@@ -68,7 +70,7 @@ export function PaneSkeleton({ label = "Loading" }: { label?: string }) {
 
 export function SidePanelSkeleton() {
   return (
-    <aside className="flex h-full w-[360px] max-w-full shrink-0 flex-col border-l border-line bg-panel" role="status" aria-label="Loading assistant" aria-busy="true">
+    <aside className="flex h-full w-[360px] max-w-full shrink-0 flex-col overflow-hidden bg-panel md:rounded-2xl md:border md:border-line md:shadow-panel" role="status" aria-label="Loading assistant" aria-busy="true">
       <div className="flex h-12 items-center border-b border-line px-4">
         <Skeleton className="h-4 w-28" />
       </div>

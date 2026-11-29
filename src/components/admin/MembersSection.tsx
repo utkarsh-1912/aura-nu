@@ -158,7 +158,7 @@ export default function MembersSection({ openInvite = false }: { openInvite?: bo
           rows={rows}
           rowKey={(m) => m.id}
           loading={members.loading}
-          onRowClick={setDetail}
+          onRowClick={(row) => setDetail(row)}
           empty={
             (members.data?.length ?? 0) === 0 ? (
               <EmptyState

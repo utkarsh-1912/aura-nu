@@ -17,7 +17,7 @@ import {
   Switch, Tabs, Textarea, ToastViewport, cn,
 } from "../ui";
 import type { BadgeTone, Column, ToastItem } from "../ui";
-import { OrgGate, OrgTopBar } from "../components/org/OrgShell";
+import { OrgTopBar } from "../components/org/OrgShell";
 import { formatDate, formatRelative, useResolvedOrgId } from "../components/org/orgApi";
 
 interface AgentStudioPageProps {
@@ -70,11 +70,13 @@ const isBuiltInAgent = (a: AgentDefinition) => a.isBuiltIn ?? (a.id.startsWith("
 type Section = "agents" | "runs";
 
 export default function AgentStudioPage(props: AgentStudioPageProps) {
+  // Works without an organisation: personal scope, the user's own notes and runs.
   const resolution = useResolvedOrgId();
-  return <OrgGate resolution={resolution}>{(orgId) => <AgentStudio orgId={orgId} {...props} />}</OrgGate>;
+  if (resolution.state === "loading") return <AgentStudio orgId={null} resolving {...props} />;
+  return <AgentStudio orgId={resolution.state === "resolved" ? resolution.orgId : null} {...props} />;
 }
 
-function AgentStudio({ orgId, userEmail }: AgentStudioPageProps & { orgId: string }) {
+function AgentStudio({ orgId, userEmail, resolving = false }: AgentStudioPageProps & { orgId: string | null; resolving?: boolean }) {
   const navigate = useNavigate();
   const [agents, setAgents] = useState<AgentDefinition[]>(() => loadEnterpriseAgents());
   const [runs, setRuns] = useState<AgentRun[]>(() => loadAgentRuns().filter((r) => !r.userEmail || r.userEmail === userEmail));
@@ -96,8 +98,9 @@ function AgentStudio({ orgId, userEmail }: AgentStudioPageProps & { orgId: strin
   const persistAgents = (next: AgentDefinition[]) => { setAgents(next); saveEnterpriseAgents(next); };
 
   const loadRemoteRuns = useCallback(() => {
+    if (resolving) return;
     setSyncState("loading");
-    apiFetch(`/api/agents/runs?orgId=${encodeURIComponent(orgId)}`)
+    apiFetch(orgId ? `/api/agents/runs?orgId=${encodeURIComponent(orgId)}` : "/api/agents/runs")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((data) => {
         const remote: AgentRun[] = Array.isArray(data?.runs) ? data.runs : [];
@@ -108,7 +111,7 @@ function AgentStudio({ orgId, userEmail }: AgentStudioPageProps & { orgId: strin
         setSyncState("ok");
       })
       .catch(() => setSyncState("offline"));
-  }, [orgId, userEmail]);
+  }, [orgId, userEmail, resolving]);
 
   useEffect(() => { loadRemoteRuns(); }, [loadRemoteRuns]);
 
@@ -134,7 +137,7 @@ function AgentStudio({ orgId, userEmail }: AgentStudioPageProps & { orgId: strin
       const graph = agentToFlow({ ...agent, allowedTools: agent.allowedTools as readonly string[] });
       graph.name = `${agent.name} (workflow)`;
       const created = lib.create(graph);
-      navigate(`/org/${encodeURIComponent(orgId)}/workflows?flow=${encodeURIComponent(created.id)}`);
+      navigate(`/org/${encodeURIComponent(orgId ?? "new")}/workflows?flow=${encodeURIComponent(created.id)}`);
     } catch {
       toast("Could not convert this agent to a workflow", "error");
     }
@@ -191,7 +194,7 @@ function AgentStudio({ orgId, userEmail }: AgentStudioPageProps & { orgId: strin
 
     const run: AgentRun = {
       id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      orgId, workspaceId: WORKSPACE_ID, agentId: agent.id, agentName: agent.name, userEmail, goal,
+      orgId: orgId ?? "", workspaceId: WORKSPACE_ID, agentId: agent.id, agentName: agent.name, userEmail, goal,
       status: pending.length ? "awaiting_approval" : "completed",
       steps, pendingToolCalls: pending.length ? pending : undefined, finalSummary: plan.finalSummary,
       tokensUsed: 0, // deterministic planner: no model call
@@ -262,7 +265,7 @@ function AgentStudio({ orgId, userEmail }: AgentStudioPageProps & { orgId: strin
       <OrgTopBar orgId={orgId} />
       <PageHeader
         title="Agent Studio"
-        description="Configure agents that work across your notes, with approval gates for write actions."
+        description={orgId ? "Configure agents that work across your notes, with approval gates for write actions." : "Personal scope: agents run on your own notes. Join or create an organisation to share governance."}
         actions={<Button variant="primary" leadingIcon={<Plus size={14} />} onClick={() => setBuilderOpen(true)}>New agent</Button>}
       />
 

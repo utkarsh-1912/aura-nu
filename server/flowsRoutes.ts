@@ -15,7 +15,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { getUserEmail } from "./auth";
-import { FLOW_ID_RE, FlowsStore, RUN_ID_RE, type FlowDoc, type FlowVersionDoc, type FlowsStoreOpts } from "./flowsStore";
+import { FLOW_ID_RE, FlowsStore, RUN_ID_RE, type FlowDoc, type FlowVersionDoc, type FlowsStoreOpts, type UpdateResult } from "./flowsStore";
 
 export interface FlowsRouterDeps extends FlowsStoreOpts {
   store?: FlowsStore;
@@ -156,9 +156,10 @@ export function createFlowsRouter(deps: FlowsRouterDeps = {}): Router {
     const newVersions = checkVersions(b.newVersions, id);
     if (typeof newVersions === "string") return bad(res, "invalid_versions", newVersions);
     const out = await store.updateFlow(getUserEmail(req), id, b.baseRev, { graph: b.graph, enabled: b.enabled, newVersions });
-    if (out.ok) return void res.json({ flow: publicFlow(out.flow) });
-    if (out.code === "not_found") return void res.status(404).json({ error: "Not found" });
-    res.status(409).json({ error: "rev_conflict", flow: publicFlow(out.flow) });
+    if (out.ok === true) return void res.json({ flow: publicFlow((out as Extract<UpdateResult, { ok: true }>).flow) });
+    const failed = out as Extract<UpdateResult, { ok: false }>;
+    if (failed.code === "rev_conflict") return void res.status(409).json({ error: "rev_conflict", flow: publicFlow(failed.flow) });
+    res.status(404).json({ error: "Not found" });
   }));
 
   r.delete("/:id", wrap(async (req, res) => {

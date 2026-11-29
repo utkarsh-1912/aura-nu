@@ -55,7 +55,7 @@ export default function DepartmentsSection() {
           rows={departments.data ?? []}
           rowKey={(d) => d.id}
           loading={departments.loading}
-          onRowClick={setDetail}
+          onRowClick={(row) => setDetail(row)}
           empty={
             <EmptyState
               icon={<Layers size={18} />}

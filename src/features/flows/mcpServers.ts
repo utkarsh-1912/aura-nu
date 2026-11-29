@@ -186,7 +186,10 @@ export function getMcpManager(email: string): McpServerManager {
 /** OS keychain via the desktop bridge when available; null in the browser. */
 function desktopKeychain(): KeychainLike | null {
   if (!isDesktop()) return null;
-  const unwrap = <T,>(r: BridgeResult<T>): T => { if (!r.ok) throw new Error(r.error ?? "keychain unavailable"); return r.value; };
+  const unwrap = <T,>(r: BridgeResult<T>): T => {
+    if (r.ok === true) return (r as { ok: true; value: T }).value;
+    throw new Error((r as { error?: string }).error ?? "keychain unavailable");
+  };
   return {
     get: async (name) => unwrap(await keychain.get(name)),
     set: async (name, secret) => { unwrap(await keychain.set(name, secret)); },

@@ -62,7 +62,7 @@ export default function AuditSection() {
           rows={rows}
           rowKey={(l) => l.id}
           loading={res.loading}
-          onRowClick={setDetail}
+          onRowClick={(row) => setDetail(row)}
           empty={
             total === 0
               ? <EmptyState icon={<Activity size={18} />} title="No events recorded" description={severity ? "No events with this severity." : "Events such as invites, role changes and policy updates appear here."} />

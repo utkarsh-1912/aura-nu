@@ -21,6 +21,8 @@ export const FLOW_LIMITS = {
   maxPageSize: 100,
 } as const;
 
+export type FlowLimits = { [K in keyof typeof FLOW_LIMITS]: number };
+
 export const FLOW_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 export const RUN_ID_RE = /^[A-Za-z0-9_:.-]{1,120}$/;
 
@@ -50,7 +52,7 @@ export interface FlowsStoreOpts {
   mongo?: (name: string) => MongoCollLike | null;
   memory?: boolean;
   now?: () => number;
-  limits?: Partial<typeof FLOW_LIMITS>;
+  limits?: Partial<FlowLimits>;
 }
 
 export type UpdateResult =
@@ -62,7 +64,7 @@ const k = (email: string, id: string) => JSON.stringify([email, id]);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 export class FlowsStore {
-  readonly limits: typeof FLOW_LIMITS;
+  readonly limits: FlowLimits;
   private flows: DocCollection<FlowDoc>;
   private runs: DocCollection<RunDoc>;
   private steps: DocCollection<StepsDoc>;

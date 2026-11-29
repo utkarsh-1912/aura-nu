@@ -1,12 +1,20 @@
 import { apiFetch } from "../lib/apiClient";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import {
-  Sparkles, RefreshCw, ListTodo, FileText, Languages, Tags, FolderPlus, Send, MessageSquare, HelpCircle,
-  Copy, ChevronRight, BookOpen, ArrowRight, Mic, MicOff, Bot, Play, ExternalLink, FolderTree, CheckSquare, ShieldAlert,
+  Sparkles, RefreshCw, ListTodo, FileText, Languages, Tags, FolderPlus, BookOpen, Bot, Play, ExternalLink, FolderTree,
+  CheckSquare, ShieldAlert, History, PanelRightClose, PanelRight, ChevronDown, MessageSquare, Plus, Trash2,
 } from "lucide-react";
-import { Alert, Button, IconButton, Input, Textarea, Select, Tabs, Badge, Kbd, EmptyState, cn } from "../ui";
-import { SectionLabel, LoadingLines, MessageRow, RowAction, RunStatusBadge, RunTimeline } from "./ai/parts";
+import { Alert, Button, IconButton, Textarea, Badge, EmptyState, Menu, cn } from "../ui";
+import { SectionLabel, LoadingLines, RunStatusBadge, RunTimeline } from "./ai/parts";
 import { classifyAiFailure, describePolicy, invalidateAiUsage, useAiUsage, formatReset, type AiFailure } from "./ai/usage";
+import { AssistantAnswer, UserBubble, AnswerSkeleton } from "./ai/ChatThread";
+import { Composer, type SlashItem } from "./ai/Composer";
+import {
+  addAttachment, buildActionChatBody, buildChatMessages, capText, classifyChatFailure, consumeSse, conversationTitle,
+  deriveDocTitle, historyKey, loadConversations, makeTurnId, newConversation, parseModels, saveConversations,
+  upsertConversation, validateLocalFile, MAX_ATTACHMENT_CHARS,
+  type ChatAttachment, type ChatTurn, type Conversation, type ModelOption,
+} from "./ai/chatModel";
 import {
   Note,
   Folder,
@@ -42,6 +50,10 @@ interface AiPanelProps {
   onUpdateReminders?: (updatedReminders: Reminder[]) => void;
   onSelectNote?: (noteId: string) => void;
   onNavigateToAgentStudio?: () => void;
+  /** When `nonce` changes, the text is put in the chat and sent (e.g. from the workspace omnibox). */
+  initialPrompt?: { text: string; nonce: number };
+  /** "Create a doc" on an answer: creates a new note with this title and Markdown body. */
+  onCreateDoc?: (title: string, markdown: string) => void;
 }
 
 async function translateTextBrowser(text: string, sourceLang = "en", targetLang = "es"): Promise<string | null> {
@@ -65,13 +77,6 @@ async function translateTextBrowser(text: string, sourceLang = "en", targetLang 
     console.warn("Browser native translation failed:", err);
   }
   return null;
-}
-
-interface ChatMessage {
-  sender: "user" | "ai";
-  text: string;
-  error?: boolean;
-  failure?: AiFailure;
 }
 
 /** Agent definitions store a lucide icon name; render the icon, never the raw string. */
@@ -107,6 +112,40 @@ const WRITE_TOOLS = new Set<string>([
   "run_compliance_audit",
 ]);
 
+const QUICK_ACTIONS: { id: string; label: string; icon: React.ReactNode }[] = [
+  { id: "summarize", label: "Summarize", icon: <FileText size={14} /> },
+  { id: "rewrite", label: "Rewrite", icon: <Sparkles size={14} /> },
+  { id: "action-items", label: "Action items", icon: <ListTodo size={14} /> },
+  { id: "improve", label: "Polish style", icon: <RefreshCw size={14} /> },
+  { id: "meeting-summary", label: "Minutes", icon: <BookOpen size={14} /> },
+  { id: "tags", label: "Suggest tags", icon: <Tags size={14} /> },
+  { id: "folders", label: "Suggest folder", icon: <FolderPlus size={14} /> },
+];
+const LANGUAGES = ["Spanish", "French", "Japanese", "German", "Mandarin", "Italian", "Portuguese"];
+/** Actions whose answer is note content that can be appended to / replace the note. */
+const CONTENT_ACTIONS = new Set(["summarize", "rewrite", "action-items", "improve", "meeting-summary", "translate"]);
+
+function safeStorage(): Storage | undefined {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function relativeTime(iso: string) {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+type View = "chat" | "agents";
+type Streaming = { convId: string; text: string; model?: string } | null;
+
 export default function AiPanel({
   note,
   onUpdateNote,
@@ -123,19 +162,108 @@ export default function AiPanel({
   onUpdateReminders,
   onSelectNote,
   onNavigateToAgentStudio,
+  initialPrompt,
+  onCreateDoc,
 }: AiPanelProps) {
-  const [selectedLanguage, setSelectedLanguage] = useState("Spanish");
   const [isLoading, setIsLoading] = useState(false);
-  const [aiResponse, setAiResponse] = useState<string | null>(null);
-  const [aiError, setAiError] = useState<AiFailure | null>(null);
   const { state: usage, refresh: refreshUsage } = useAiUsage();
   const usageData = usage.status === "ready" ? usage.data : null;
   const policy = describePolicy(usageData?.aiPolicy);
   const quotaExhausted = !!usageData && usageData.limits.aiActionsPerMonth >= 0 && usageData.usage.actions >= usageData.limits.aiActionsPerMonth;
-  const [lastAction, setLastAction] = useState<{ action: string; options: { language?: string } } | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
-  const [currentTab, setCurrentTab] = useState<"agents" | "shortcuts" | "chat">("agents");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [view, setView] = useState<View>("chat");
+  const [showHistory, setShowHistory] = useState(false);
 
+  // ── Conversations (per user + workspace, localStorage, capped) ──
+  const storageKey = historyKey(currentUserEmail, activeWorkspaceId);
+  const [convs, setConvs] = useState<Conversation[]>(() => loadConversations(safeStorage(), storageKey));
+  const [draft, setDraft] = useState<Conversation>(() => newConversation(note));
+  const [currentId, setCurrentId] = useState<string>(() => draft.id);
+  const loadedKeyRef = useRef(storageKey);
+  useEffect(() => {
+    if (loadedKeyRef.current === storageKey) return;
+    loadedKeyRef.current = storageKey;
+    const fresh = newConversation(note);
+    setConvs(loadConversations(safeStorage(), storageKey));
+    setDraft(fresh);
+    setCurrentId(fresh.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+  const skipSaveRef = useRef(true);
+  useEffect(() => {
+    if (skipSaveRef.current) { skipSaveRef.current = false; return; }
+    saveConversations(safeStorage(), loadedKeyRef.current, convs);
+  }, [convs]);
+
+  const current = convs.find((c) => c.id === currentId) ?? draft;
+  const turns = current.turns;
+
+  const appendTurns = useCallback((convId: string, add: ChatTurn[]) => {
+    setConvs((prev) => {
+      const base = prev.find((c) => c.id === convId) ?? (draft.id === convId ? draft : { ...newConversation(), id: convId });
+      const nextTurns = [...base.turns, ...add];
+      return upsertConversation(prev, { ...base, turns: nextTurns, title: conversationTitle(nextTurns), updatedAt: new Date().toISOString() });
+    });
+  }, [draft]);
+  const removeTurn = useCallback((convId: string, turnId: string) => {
+    setConvs((prev) => {
+      const base = prev.find((c) => c.id === convId);
+      if (!base) return prev;
+      return upsertConversation(prev, { ...base, turns: base.turns.filter((t) => t.id !== turnId) });
+    });
+  }, []);
+
+  const startNewChat = () => {
+    const fresh = newConversation(note);
+    setDraft(fresh);
+    setCurrentId(fresh.id);
+    setShowHistory(false);
+    setView("chat");
+  };
+  const deleteConversation = (id: string) => {
+    setConvs((prev) => prev.filter((c) => c.id !== id));
+    if (id === currentId) startNewChat();
+  };
+
+  // ── Composer state ──
+  const [chatQuery, setChatQuery] = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [streaming, setStreaming] = useState<Streaming>(null);
+
+  // ── Models from the server (never invented) ──
+  const [models, setModels] = useState<ModelOption[]>([]);
+  const [modelsStatus, setModelsStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const modelKey = `aura-ai-model-${currentUserEmail || "anon"}`;
+  const [model, setModel] = useState<string | null>(() => safeStorage()?.getItem(modelKey) || null);
+  useEffect(() => {
+    let alive = true;
+    apiFetch(`/api/ai/models?workspaceId=${encodeURIComponent(activeWorkspaceId)}`)
+      .then(async (res) => {
+        const body = res.ok ? await res.json().catch(() => null) : null;
+        if (!alive) return;
+        const list = parseModels(body);
+        setModels(list);
+        setModelsStatus(res.ok ? "ready" : "unavailable");
+        setModel((m) => (m && list.some((x) => x.id === m) ? m : null));
+      })
+      .catch(() => { if (alive) { setModels([]); setModelsStatus("unavailable"); } });
+    return () => { alive = false; };
+  }, [activeWorkspaceId]);
+  const chooseModel = (id: string | null) => {
+    setModel(id);
+    try {
+      if (id) safeStorage()?.setItem(modelKey, id);
+      else safeStorage()?.removeItem(modelKey);
+    } catch { /* storage unavailable: selection lasts for this session */ }
+  };
+
+  const visibleNotes = useMemo(() => notes.filter((n) => !n.isTrashed), [notes]);
+  const noteRefs = useMemo(() => visibleNotes.map((n) => ({ id: n.id, title: n.title, folder: n.folder })), [visibleNotes]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView?.({ block: "end" });
+  }, [turns.length, isLoading, streaming?.text, currentId]);
   // Agentic state
   const [agents, setAgents] = useState<AgentDefinition[]>(() => loadEnterpriseAgents());
   const [selectedAgentId, setSelectedAgentId] = useState<string>(() => {
@@ -148,21 +276,14 @@ export default function AiPanel({
   const [isAgentRunning, setIsAgentRunning] = useState(false);
   const [createdByRun, setCreatedByRun] = useState<Record<string, string>>({});
 
-  // Chat state
-  const [chatQuery, setChatQuery] = useState("");
-  const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
-
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView?.({ block: "end" });
-  }, [chatHistory, isLoading]);
 
   useEffect(() => {
     const refreshed = loadEnterpriseAgents();
     setAgents(refreshed);
     setRecentRuns(loadAgentRuns().slice(0, 5));
-  }, [currentTab]);
+  }, [view]);
 
   const selectedAgent = agents.find((a) => a.id === selectedAgentId) || agents[0];
 
@@ -457,183 +578,311 @@ export default function AiPanel({
     };
   }, []);
 
-  const handleAiAction = async (action: string, options: { language?: string } = {}) => {
+  const customKey = () => safeStorage()?.getItem(`aura-gemini-api-key-${currentUserEmail}`) || "";
+
+  // ── Quick actions on the active note: the result lands in the chat as an answer ──
+  const runQuickAction = async (action: string, options: { language?: string } = {}) => {
     if (!note) {
       onAddToast("Open a note to run quick actions.", "error");
       return;
     }
-
+    if (isLoading) return;
+    const convId = currentId;
+    const label = action === "translate" ? `Translate to ${options.language ?? "Spanish"}` : QUICK_ACTIONS.find((q) => q.id === action)?.label ?? action;
+    setView("chat");
+    setShowHistory(false);
+    appendTurns(convId, [{ id: makeTurnId(), sender: "user", text: `${label}: ${note.title || "Untitled"}`, at: new Date().toISOString() }]);
     setIsLoading(true);
-    setAiResponse(null);
-    setAiError(null);
-    setLastAction({ action, options });
+    const answer = (text: string, extra: Partial<ChatTurn> = {}) =>
+      appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text, at: new Date().toISOString(), actionNoteId: CONTENT_ACTIONS.has(action) ? note.id : undefined, ...extra }]);
 
     try {
       if (action === "translate") {
-        const sourceLang = "en";
-        const targetLang = options.language?.toLowerCase() === "spanish" ? "es" :
-                           options.language?.toLowerCase() === "french" ? "fr" : "es";
-
-        const browserTranslatedText = await translateTextBrowser(note.content, sourceLang, targetLang);
+        const targetLang = options.language?.toLowerCase() === "spanish" ? "es" : options.language?.toLowerCase() === "french" ? "fr" : "es";
+        const browserTranslatedText = await translateTextBrowser(note.content, "en", targetLang);
         if (browserTranslatedText) {
-          setAiResponse(browserTranslatedText);
-          setIsLoading(false);
+          answer(browserTranslatedText, { model: "on this device" });
           onAddToast("Translated on this device.", "success");
           return;
         }
       }
 
-      const customKey = localStorage.getItem(`aura-gemini-api-key-${currentUserEmail}`) || "";
       const response = await apiFetch("/api/ai/action", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Gemini-API-Key": customKey
-        },
-        body: JSON.stringify({
-          action,
-          content: note.content,
-          language: options.language,
-        }),
+        headers: { "Content-Type": "application/json", "X-Gemini-API-Key": customKey() },
+        body: JSON.stringify({ action, content: note.content, language: options.language }),
       });
-
       const result = await readAiResult(response);
       invalidateAiUsage();
-      {
-        setAiResponse(result);
 
-        if (action === "tags") {
-          try {
-            const parsedTags = JSON.parse(result);
-            if (Array.isArray(parsedTags)) {
-              onUpdateNote({
-                ...note,
-                tags: Array.from(new Set([...note.tags, ...parsedTags])),
-                updatedAt: new Date().toISOString(),
-              });
-              onAddToast("Suggested tags applied.", "success");
-            }
-          } catch (e) {
-            console.error("Tags parser error, display as raw:", e);
+      if (action === "tags") {
+        try {
+          const parsedTags = JSON.parse(result);
+          if (Array.isArray(parsedTags)) {
+            onUpdateNote({ ...note, tags: Array.from(new Set([...note.tags, ...parsedTags])), updatedAt: new Date().toISOString() });
+            onAddToast("Suggested tags applied.", "success");
+            answer(`Applied tags to **${note.title || "Untitled"}**: ${parsedTags.map((t: unknown) => `\`${String(t)}\``).join(", ")}`);
+            return;
           }
-        } else if (action === "folders") {
-          try {
-            const parsed = JSON.parse(result);
-            if (parsed.suggestedFolder) {
-              onUpdateNote({
-                ...note,
-                folder: parsed.suggestedFolder,
-                updatedAt: new Date().toISOString(),
-              });
-              onAddToast(`Moved to ${parsed.suggestedFolder}.`, "success");
-            }
-          } catch (e) {
-            console.error("Folder parser error:", e);
+        } catch (e) {
+          console.error("Tags parser error, display as raw:", e);
+        }
+      } else if (action === "folders") {
+        try {
+          const parsed = JSON.parse(result);
+          if (parsed.suggestedFolder) {
+            onUpdateNote({ ...note, folder: parsed.suggestedFolder, updatedAt: new Date().toISOString() });
+            onAddToast(`Moved to ${parsed.suggestedFolder}.`, "success");
+            answer(`Moved **${note.title || "Untitled"}** to the folder \`${parsed.suggestedFolder}\`.`);
+            return;
           }
+        } catch (e) {
+          console.error("Folder parser error:", e);
         }
       }
+      answer(result);
     } catch (error) {
       const failure = toFailure(error);
-      setAiError(failure);
+      appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text: failure.message, error: true, failure, at: new Date().toISOString() }]);
       if (failure.kind === "quota" || failure.kind === "policy") refreshUsage();
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleSendChat = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!chatQuery.trim()) return;
-
-    const userMsg = chatQuery.trim();
-    setChatQuery("");
-    setChatHistory((prev) => [...prev, { sender: "user", text: userMsg }]);
-    await sendChat(userMsg);
-  };
-
-  const retryChat = () => {
-    const lastUser = [...chatHistory].reverse().find((m) => m.sender === "user");
-    if (!lastUser) return;
-    setChatHistory((prev) => prev.filter((m, i) => !(m.error && i === prev.length - 1)));
-    void sendChat(lastUser.text);
-  };
-
-  const sendChat = async (userMsg: string) => {
+  // ── Chat ──
+  /** Sends a prompt. Default model: legacy /api/ai/action chat. Selected model: /api/ai/chat (streamed). */
+  const sendChat = async (prompt: string, sentAttachments: ChatAttachment[], history: ChatTurn[], convId: string) => {
     setIsLoading(true);
-
-    try {
-      const customKey = localStorage.getItem(`aura-gemini-api-key-${currentUserEmail}`) || "";
-      const response = await apiFetch("/api/ai/action", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Gemini-API-Key": customKey
-        },
-        body: JSON.stringify({
-          action: "chat",
-          content: note ? note.content : "",
-          userQuery: userMsg,
-        }),
-      });
-
-      const result = await readAiResult(response);
-      invalidateAiUsage();
-      setChatHistory((prev) => [...prev, { sender: "ai", text: result }]);
-    } catch (err) {
-      const failure = toFailure(err);
-      setChatHistory((prev) => [...prev, { sender: "ai", text: failure.message, error: true, failure }]);
+    const noteCtx = note ? { title: note.title, content: note.content } : null;
+    const fail = (failure: AiFailure) => {
+      appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text: failure.message, error: true, failure, at: new Date().toISOString() }]);
       if (failure.kind === "quota" || failure.kind === "policy") refreshUsage();
+    };
+    try {
+      if (!model) {
+        const response = await apiFetch("/api/ai/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Gemini-API-Key": customKey() },
+          body: JSON.stringify(buildActionChatBody({ note: noteCtx, attachments: sentAttachments, history, prompt })),
+        });
+        const result = await readAiResult(response);
+        invalidateAiUsage();
+        appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text: result, at: new Date().toISOString() }]);
+        return;
+      }
+
+      const response = await apiFetch("/api/ai/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: buildChatMessages({ note: noteCtx, attachments: sentAttachments, history, prompt }), model, stream: true }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        fail(classifyChatFailure(response.status, body));
+        return;
+      }
+      const isStream = (response.headers.get("content-type") || "").includes("text/event-stream");
+      if (!isStream || !response.body) {
+        const body = await response.json().catch(() => null);
+        if (body && typeof body.text === "string") {
+          invalidateAiUsage();
+          appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text: body.text, model: body.model || model, at: new Date().toISOString() }]);
+        } else fail(classifyChatFailure(502, body));
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let text = "";
+      let streamError: string | null = null;
+      setStreaming({ convId, text: "", model });
+      outer: while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const { events, rest } = consumeSse(buffer);
+        buffer = rest;
+        for (const ev of events) {
+          if (ev.event === "error") {
+            try { streamError = JSON.parse(ev.data)?.code ?? "AI_UNAVAILABLE"; } catch { streamError = "AI_UNAVAILABLE"; }
+            break outer;
+          }
+          if (ev.data === "[DONE]") break outer;
+          try {
+            const chunk = JSON.parse(ev.data);
+            if (typeof chunk.delta === "string") {
+              text += chunk.delta;
+              setStreaming({ convId, text, model });
+            }
+          } catch { /* ignore malformed chunk */ }
+        }
+      }
+      invalidateAiUsage();
+      if (streamError) {
+        fail(streamError === "POLICY_BLOCKED"
+          ? classifyChatFailure(403, { code: streamError, error: "Blocked by your organization's AI policy." })
+          : { kind: "unavailable", title: "AI is unavailable", message: text ? "The answer was interrupted. Try again." : "The AI provider did not respond. Try again shortly." });
+      } else if (!text.trim()) {
+        fail({ kind: "unavailable", title: "AI is unavailable", message: "The model returned an empty answer. Try again." });
+      } else {
+        appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text, model, at: new Date().toISOString() }]);
+      }
+    } catch (err) {
+      fail(toFailure(err));
     } finally {
+      setStreaming(null);
       setIsLoading(false);
     }
   };
+
+  const submitPrompt = (raw: string) => {
+    const prompt = raw.trim();
+    if (!prompt || isLoading) return;
+    const convId = currentId;
+    const history = turns;
+    const sent = attachments;
+    setChatQuery("");
+    setAttachments([]);
+    setShowHistory(false);
+    appendTurns(convId, [{
+      id: makeTurnId(), sender: "user", text: prompt, at: new Date().toISOString(),
+      attachments: sent.length ? sent.map((a) => ({ kind: a.kind, name: a.name, noteId: a.noteId })) : undefined,
+    }]);
+    void sendChat(prompt, sent, history, convId);
+  };
+
+  const retryChat = (errorTurnId: string) => {
+    const idx = turns.findIndex((t) => t.id === errorTurnId);
+    const lastUser = [...turns.slice(0, idx)].reverse().find((m) => m.sender === "user");
+    if (!lastUser || isLoading) return;
+    removeTurn(currentId, errorTurnId);
+    // Attachment text is not kept in history; a retry re-sends the prompt with the active note only.
+    void sendChat(lastUser.text, [], turns.slice(0, turns.indexOf(lastUser)), currentId);
+  };
+
+  // Prompt handed over by the workspace (omnibox): send once per nonce.
+  const handledNonceRef = useRef<number | null>(null);
+  const submitRef = useRef(submitPrompt);
+  submitRef.current = submitPrompt;
+  useEffect(() => {
+    if (!initialPrompt || handledNonceRef.current === initialPrompt.nonce) return;
+    handledNonceRef.current = initialPrompt.nonce;
+    setView("chat");
+    setShowHistory(false);
+    if (initialPrompt.text.trim()) submitRef.current(initialPrompt.text);
+  }, [initialPrompt?.nonce, initialPrompt?.text]);
 
   const copyToClipboard = (text: string) => {
-    void navigator.clipboard?.writeText(text);
-    onAddToast("Copied to clipboard.", "success");
+    if (!navigator.clipboard?.writeText) {
+      onAddToast("Clipboard is not available in this browser.", "error");
+      return;
+    }
+    navigator.clipboard.writeText(text).then(
+      () => onAddToast("Copied to clipboard.", "success"),
+      () => onAddToast("Could not copy to the clipboard.", "error"),
+    );
   };
 
   const appendToCurrentNote = (text: string) => {
     if (!note) return;
-    onUpdateNote({
-      ...note,
-      content: note.content + "\n\n" + text,
-      updatedAt: new Date().toISOString(),
-    });
+    onUpdateNote({ ...note, content: note.content + "\n\n" + text, updatedAt: new Date().toISOString() });
     onAddToast("Added to the end of the note.", "success");
   };
 
   const replaceNoteContent = (text: string) => {
     if (!note) return;
-    onUpdateNote({
-      ...note,
-      content: text,
-      updatedAt: new Date().toISOString(),
-    });
+    onUpdateNote({ ...note, content: text, updatedAt: new Date().toISOString() });
     onAddToast("Note content replaced.", "success");
   };
 
-  const QUICK_ACTIONS: { id: string; label: string; icon: React.ReactNode }[] = [
-    { id: "summarize", label: "Summarize", icon: <FileText size={14} /> },
-    { id: "rewrite", label: "Rewrite", icon: <Sparkles size={14} /> },
-    { id: "action-items", label: "Action items", icon: <ListTodo size={14} /> },
-    { id: "improve", label: "Polish style", icon: <RefreshCw size={14} /> },
-    { id: "meeting-summary", label: "Minutes", icon: <BookOpen size={14} /> },
-    { id: "tags", label: "Tags", icon: <Tags size={14} /> },
-    { id: "folders", label: "Folder", icon: <FolderPlus size={14} /> },
-  ];
+  const editPrompt = (text: string) => {
+    setChatQuery(text);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) { el.focus(); el.setSelectionRange(text.length, text.length); }
+    });
+  };
+
+  const openNoteByTitle = (title: string) => {
+    const t = title.trim().toLowerCase();
+    const hit = visibleNotes.find((n) => n.title.trim().toLowerCase() === t);
+    if (hit && onSelectNote) onSelectNote(hit.id);
+    else onAddToast(`No note named "${title}" in this workspace.`, "info");
+  };
+
+  // ── Attachments ──
+  const attachNote = (id: string) => {
+    const n = visibleNotes.find((x) => x.id === id);
+    if (!n) return;
+    const { text, truncated } = capText(n.content || "", MAX_ATTACHMENT_CHARS);
+    const res = addAttachment(attachments, { id: `att-note-${n.id}`, kind: "note", name: n.title || "Untitled", noteId: n.id, text, truncated });
+    if (res.error) onAddToast(res.error, "error");
+    setAttachments(res.list);
+  };
+  const attachFiles = async (files: FileList) => {
+    let list = attachments;
+    for (const file of Array.from(files)) {
+      const invalid = validateLocalFile(file);
+      if (invalid) { onAddToast(invalid, "error"); continue; }
+      try {
+        const raw = await file.text();
+        const { text, truncated } = capText(raw, MAX_ATTACHMENT_CHARS);
+        const res = addAttachment(list, { id: `att-file-${Date.now()}-${file.name}`, kind: "file", name: file.name, text, truncated });
+        if (res.error) { onAddToast(res.error, "error"); break; }
+        list = res.list;
+      } catch {
+        onAddToast(`Could not read ${file.name}.`, "error");
+      }
+    }
+    setAttachments(list);
+  };
 
   const enabledAgents = agents.filter((a) => a.isEnabled);
 
+  const slashItems: SlashItem[] = [
+    ...QUICK_ACTIONS.map((qa) => ({
+      id: qa.id, label: qa.label, icon: qa.icon, disabled: !note,
+      hint: note ? note.title || "Untitled" : "Open a note first",
+      onSelect: () => void runQuickAction(qa.id),
+    })),
+    ...LANGUAGES.map((lang) => ({
+      id: `translate-${lang.toLowerCase()}`, label: `Translate to ${lang}`, icon: <Languages size={14} />, disabled: !note,
+      hint: note ? undefined : "Open a note first",
+      onSelect: () => void runQuickAction("translate", { language: lang }),
+    })),
+    { id: "agents", label: "Run an agent", icon: <Bot size={14} />, hint: `${enabledAgents.length} enabled`, onSelect: () => setView("agents") },
+    ...(onNavigateToAgentStudio ? [{ id: "studio", label: "Open Agent Studio", icon: <ExternalLink size={14} />, onSelect: onNavigateToAgentStudio }] : []),
+  ];
+
+  const lastTurnIsError = turns.length > 0 && turns[turns.length - 1].error;
+  const streamingHere = streaming && streaming.convId === currentId ? streaming : null;
+  const loadingHere = isLoading && !streamingHere?.text;
+
   return (
-    <div id="ai-panel" className="flex h-full w-full flex-shrink-0 flex-col border-l border-line bg-panel text-fg md:w-[380px]">
-      {/* Header */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent-soft text-accent" aria-hidden>
-            <Bot size={14} />
-          </span>
-          <h2 className="truncate text-[14px] font-semibold text-fg">Assistant</h2>
+    <div id="ai-panel" className="flex h-full w-full flex-shrink-0 flex-col overflow-hidden bg-panel text-fg md:w-[380px] md:rounded-2xl md:border md:border-line md:shadow-panel">
+      {/* Top bar: view menu left; Clear chat, history and collapse right. */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-2.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Menu
+            items={[
+              { id: "chat", label: "Chat", icon: <MessageSquare size={14} />, onSelect: () => setView("chat") },
+              { id: "agents", label: "Agents", icon: <Bot size={14} />, onSelect: () => setView("agents") },
+              ...(onNavigateToAgentStudio ? ["separator" as const, { id: "studio", label: "Open Agent Studio", icon: <ExternalLink size={14} />, onSelect: onNavigateToAgentStudio }] : []),
+            ]}
+            trigger={({ props }) => (
+              <button
+                {...props}
+                type="button"
+                aria-label={`Assistant view: ${view === "chat" ? "Chat" : "Agents"}`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
+              >
+                <PanelRight size={16} aria-hidden />
+                <span className="text-fg">{view === "chat" ? "Chat" : "Agents"}</span>
+                <ChevronDown size={12} aria-hidden />
+              </button>
+            )}
+          />
           {policy && (
             <Badge tone={usageData?.aiPolicy === "cloud-allowed" ? "neutral" : "warning"} className="hidden sm:inline-flex">
               <span title={policy.detail}>{policy.label}</span>
@@ -641,31 +890,35 @@ export default function AiPanel({
           )}
         </div>
         <div className="flex items-center gap-1">
-          {onNavigateToAgentStudio && (
-            <Button size="sm" variant="ghost" onClick={onNavigateToAgentStudio} trailingIcon={<ExternalLink size={11} />} title="Open Agent Studio" className="max-md:!h-10">
-              Studio
-            </Button>
+          {view === "chat" && (
+            <button
+              type="button"
+              onClick={startNewChat}
+              disabled={turns.length === 0 || isLoading}
+              title="Start a new chat. This conversation stays in history."
+              className="inline-flex h-7 items-center rounded-full border border-line bg-panel px-2.5 text-[12px] font-medium text-fg-muted shadow-soft transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 disabled:pointer-events-none max-md:h-10"
+            >
+              Clear chat
+            </button>
           )}
+          <IconButton
+            label={showHistory ? "Hide chat history" : "Show chat history"}
+            aria-pressed={showHistory}
+            variant={showHistory ? "subtle" : "ghost"}
+            onClick={() => { setView("chat"); setShowHistory((s) => !s); }}
+            className="max-md:!h-10 max-md:!w-10"
+          >
+            <History size={15} />
+          </IconButton>
           <IconButton id="ai-panel-close-btn" label="Close AI panel" onClick={onClose} className="max-md:!h-10 max-md:!w-10">
-            <ChevronRight size={16} />
+            <PanelRightClose size={16} />
           </IconButton>
         </div>
       </div>
 
-      <Tabs
-        className="shrink-0 px-2"
-        value={currentTab}
-        onChange={(v: string) => setCurrentTab(v as typeof currentTab)}
-        items={[
-          { id: "agents", label: "Agents", icon: <Bot size={13} /> },
-          { id: "shortcuts", label: "Actions", icon: <Sparkles size={13} /> },
-          { id: "chat", label: "Chat", icon: <MessageSquare size={13} /> },
-        ]}
-      />
-
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex-1 space-y-5 overflow-y-auto p-3">
+        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-3">
           {quotaExhausted && usageData && (
             <Alert tone="danger" title="Monthly AI quota reached">
               {`All ${usageData.limits.aiActionsPerMonth.toLocaleString()} AI actions for this month are used.`}
@@ -675,7 +928,91 @@ export default function AiPanel({
           {usageData?.aiPolicy && usageData.aiPolicy !== "cloud-allowed" && policy && (
             <Alert tone="info" title={`AI policy: ${policy.label}`}>{policy.detail}</Alert>
           )}
-          {currentTab === "agents" && (
+
+          {view === "chat" && showHistory && (
+            <section className="space-y-2" aria-label="Chat history">
+              <SectionLabel right={<button type="button" onClick={startNewChat} className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"><Plus size={12} /> New chat</button>}>
+                History
+              </SectionLabel>
+              {convs.length === 0 ? (
+                <EmptyState icon={<History size={18} />} title="No saved conversations yet" description="Chats in this workspace are kept on this device." />
+              ) : (
+                <ul className="space-y-0.5">
+                  {convs.map((c) => (
+                    <li key={c.id} className="group flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => { setCurrentId(c.id); setShowHistory(false); }}
+                        aria-current={c.id === currentId || undefined}
+                        className={cn(
+                          "flex min-h-10 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent",
+                          c.id === currentId && "bg-accent-soft hover:bg-accent-soft",
+                        )}
+                      >
+                        <span className="w-full truncate text-[13px] font-medium text-fg">{c.title}</span>
+                        <span className="w-full truncate text-[12px] text-fg-muted">
+                          {relativeTime(c.updatedAt)} · {c.turns.length} messages{c.noteTitle ? ` · ${c.noteTitle}` : ""}
+                        </span>
+                      </button>
+                      <IconButton size="sm" label={`Delete conversation ${c.title}`} onClick={() => deleteConversation(c.id)} className="opacity-60 group-hover:opacity-100 max-md:!h-10 max-md:!w-10">
+                        <Trash2 size={13} />
+                      </IconButton>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="text-[11px] text-fg-subtle">Up to 20 recent conversations are stored in this browser only.</p>
+            </section>
+          )}
+
+          {view === "chat" && !showHistory && (
+            turns.length === 0 && !isLoading ? (
+              <div className="flex min-h-[50%] flex-col justify-end gap-3 pb-2">
+                <div>
+                  <p className="flex items-center gap-1.5 text-[13px] font-medium text-accent"><Sparkles size={13} aria-hidden /> Aura</p>
+                  <p className="mt-1 text-[14px] text-fg">{note ? <>Ask about <span className="font-medium">{note.title || "Untitled"}</span>, or attach other notes and files.</> : "Ask about your workspace. Attach notes or text files for context."}</p>
+                  <p className="mt-1 text-[12px] text-fg-muted">Type / for quick actions and agents.</p>
+                </div>
+                {note && (
+                  <div className="flex flex-wrap gap-1.5" aria-label="Quick actions">
+                    {QUICK_ACTIONS.slice(0, 5).map((qa) => (
+                      <Button key={qa.id} size="sm" variant="secondary" leadingIcon={qa.icon} className="!rounded-full max-md:!h-10" onClick={() => void runQuickAction(qa.id)}>
+                        {qa.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-5" aria-live="polite">
+                {turns.map((t, idx) =>
+                  t.sender === "user" ? (
+                    <UserBubble key={t.id} turn={t} notes={noteRefs} onOpenNote={onSelectNote} onCopy={() => copyToClipboard(t.text)} onEdit={() => editPrompt(t.text)} />
+                  ) : (
+                    <AssistantAnswer
+                      key={t.id}
+                      turn={t}
+                      onRetry={t.error && idx === turns.length - 1 && lastTurnIsError ? () => retryChat(t.id) : undefined}
+                      onCopy={() => copyToClipboard(t.text)}
+                      onCreateDoc={onCreateDoc ? () => { const title = deriveDocTitle(t.text); onCreateDoc(title, t.text); onAddToast(`Created "${title}".`, "success"); } : undefined}
+                      onAppend={note && t.actionNoteId === note.id ? () => appendToCurrentNote(t.text) : undefined}
+                      onReplace={note && t.actionNoteId === note.id ? () => replaceNoteContent(t.text) : undefined}
+                      onOpenWikiLink={openNoteByTitle}
+                    />
+                  ),
+                )}
+                {streamingHere?.text && (
+                  <div aria-busy="true">
+                    <AssistantAnswer turn={{ id: "streaming", sender: "ai", text: streamingHere.text, model: streamingHere.model, at: "" }} onCopy={() => copyToClipboard(streamingHere.text)} />
+                  </div>
+                )}
+                {loadingHere && <AnswerSkeleton />}
+                <div ref={chatEndRef} />
+              </div>
+            )
+          )}
+
+          {view === "agents" && (
             <>
               <section className="space-y-2">
                 <SectionLabel right={`${enabledAgents.length} active`}>Agent</SectionLabel>
@@ -774,139 +1111,29 @@ export default function AiPanel({
               )}
             </>
           )}
-
-          {currentTab === "shortcuts" &&
-            (!note ? (
-              <EmptyState
-                icon={<Sparkles size={18} />}
-                title="Open a note to use quick actions"
-                description="Or switch to Agents to run workflows across your whole workspace."
-                action={<Button size="sm" onClick={() => setCurrentTab("agents")}>Go to Agents</Button>}
-              />
-            ) : (
-              <>
-                <section className="space-y-2">
-                  <SectionLabel>Quick actions</SectionLabel>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {QUICK_ACTIONS.map((qa) => (
-                      <Button key={qa.id} variant="secondary" className="justify-start max-md:!h-10" disabled={isLoading} leadingIcon={qa.icon} onClick={() => handleAiAction(qa.id)}>
-                        {qa.label}
-                      </Button>
-                    ))}
-                  </div>
-                </section>
-
-                <section className="space-y-2">
-                  <SectionLabel>Translate</SectionLabel>
-                  <div className="flex gap-1.5">
-                    <Select aria-label="Target language" className="flex-1 max-md:!h-10" value={selectedLanguage} onChange={(e) => setSelectedLanguage(e.target.value)}>
-                      {["Spanish", "French", "Japanese", "German", "Mandarin", "Italian", "Portuguese"].map((lang) => (
-                        <option key={lang} value={lang}>{lang}</option>
-                      ))}
-                    </Select>
-                    <Button variant="secondary" disabled={isLoading} className="max-md:!h-10" leadingIcon={<Languages size={13} />} onClick={() => handleAiAction("translate", { language: selectedLanguage })}>
-                      Translate
-                    </Button>
-                  </div>
-                </section>
-
-                {(aiError || isLoading || aiResponse) && (
-                  <section className="space-y-2 border-t border-line pt-4">
-                    <SectionLabel>Result</SectionLabel>
-                    {aiError && !isLoading && (
-                      <Alert
-                        tone={aiError.kind === "unavailable" ? "danger" : "warning"}
-                        title={aiError.title}
-                        action={
-                          aiError.kind === "unavailable" && lastAction ? (
-                            <Button size="sm" variant="secondary" onClick={() => handleAiAction(lastAction.action, lastAction.options)}>Retry</Button>
-                          ) : (
-                            <Button size="sm" variant="ghost" onClick={() => setAiError(null)}>Dismiss</Button>
-                          )
-                        }
-                      >
-                        {aiError.message} Your note was not changed.
-                      </Alert>
-                    )}
-                    {isLoading && <LoadingLines />}
-                    {!isLoading && aiResponse && (
-                      <div className="rounded-lg border border-line bg-panel">
-                        <div className="max-h-[320px] overflow-y-auto p-3">
-                          <p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-fg">{aiResponse}</p>
-                        </div>
-                        <div className="flex flex-wrap justify-end gap-1 border-t border-line p-1.5">
-                          <RowAction onClick={() => copyToClipboard(aiResponse)} icon={<Copy size={12} />}>Copy</RowAction>
-                          <RowAction onClick={() => appendToCurrentNote(aiResponse)}>Append</RowAction>
-                          <RowAction onClick={() => replaceNoteContent(aiResponse)}>Replace note</RowAction>
-                        </div>
-                      </div>
-                    )}
-                  </section>
-                )}
-              </>
-            ))}
-
-          {currentTab === "chat" &&
-            (chatHistory.length === 0 ? (
-              <EmptyState
-                icon={<HelpCircle size={18} />}
-                title="Ask about this note"
-                description='Try "Summarize the key points" or "Turn the tasks into a table".'
-              />
-            ) : (
-              <div className="space-y-4" aria-live="polite">
-                {chatHistory.map((msg, idx) =>
-                  msg.failure && msg.failure.kind !== "unavailable" ? (
-                    <Alert key={idx} tone="warning" title={msg.failure.title}>{msg.failure.message}</Alert>
-                  ) : (
-                  <MessageRow
-                    key={idx}
-                    sender={msg.sender}
-                    userName={currentUserEmail || "You"}
-                    text={msg.text}
-                    error={msg.error}
-                    actions={
-                      msg.sender === "ai" && msg.error ? (
-                        <RowAction onClick={retryChat} icon={<RefreshCw size={12} />}>Retry</RowAction>
-                      ) : msg.sender === "ai" ? (
-                        <>
-                          <RowAction onClick={() => copyToClipboard(msg.text)} icon={<Copy size={12} />}>Copy</RowAction>
-                          {note && <RowAction onClick={() => appendToCurrentNote(msg.text)} icon={<ArrowRight size={12} />}>Append</RowAction>}
-                        </>
-                      ) : undefined
-                    }
-                  />
-                  ),
-                )}
-                {isLoading && <LoadingLines />}
-                <div ref={chatEndRef} />
-              </div>
-            ))}
         </div>
 
-        {currentTab === "chat" && (
-          <form onSubmit={handleSendChat} className="shrink-0 border-t border-line p-3">
-            <div className="flex items-center gap-1.5">
-              <div className="flex-1">
-                <Input
-                  aria-label="Message Aura"
-                  value={chatQuery}
-                  onChange={(e) => setChatQuery(e.target.value)}
-                  placeholder="Ask about this document..."
-                  className="max-md:!h-10"
-                />
-              </div>
-              <IconButton type="button" label={isListening ? "Stop dictation" : "Dictate message"} aria-pressed={isListening} onClick={toggleListen} variant={isListening ? "subtle" : "ghost"} className="max-md:!h-10 max-md:!w-10">
-                {isListening ? <MicOff size={14} className="text-danger" /> : <Mic size={14} />}
-              </IconButton>
-              <IconButton type="submit" label="Send message" variant="primary" disabled={!chatQuery.trim() || isLoading} className="max-md:!h-10 max-md:!w-10">
-                <Send size={14} />
-              </IconButton>
-            </div>
-            <p className="mt-1.5 hidden items-center gap-1 text-[11px] text-fg-subtle md:flex">
-              <Kbd>Enter</Kbd> to send
-            </p>
-          </form>
+        {view === "chat" && (
+          <Composer
+            value={chatQuery}
+            onChange={setChatQuery}
+            onSubmit={() => submitPrompt(chatQuery)}
+            busy={isLoading}
+            attachments={attachments}
+            onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+            notes={noteRefs}
+            onAttachNote={attachNote}
+            onAttachFiles={(files) => void attachFiles(files)}
+            models={models}
+            modelsStatus={modelsStatus}
+            model={model}
+            onModelChange={chooseModel}
+            slashItems={slashItems}
+            listening={isListening}
+            onToggleDictation={toggleListen}
+            textareaRef={textareaRef}
+            placeholder={note ? `Ask about "${note.title || "Untitled"}"...` : "Ask Aura anything..."}
+          />
         )}
       </div>
     </div>

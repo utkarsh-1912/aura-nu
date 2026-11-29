@@ -359,6 +359,17 @@ export default function EditorArea({
   }, []);
 
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  const previewPaneRef = useRef<HTMLDivElement>(null);
+  const splitScrollLock = useRef(false);
+  /** Split view: keep the two panes at the same relative scroll position (guarded against feedback loops). */
+  const syncSplitScroll = (from: HTMLElement | null, to: HTMLElement | null) => {
+    if (!from || !to || splitScrollLock.current) return;
+    const max = from.scrollHeight - from.clientHeight;
+    const ratio = max > 0 ? from.scrollTop / max : 0;
+    splitScrollLock.current = true;
+    to.scrollTop = ratio * (to.scrollHeight - to.clientHeight);
+    requestAnimationFrame(() => { splitScrollLock.current = false; });
+  };
   const isSyncingScroll = useRef(false);
   const scrollRafId = useRef<number | null>(null);
 
@@ -668,6 +679,12 @@ export default function EditorArea({
   }, [note?.content]);
 
   // Simulated auto-save trigger on edit
+  /** [[Wikilink]] click: open the linked note, creating it when the title is unresolved. */
+  const openLinkByTitle = (title: string) => {
+    const id = extras?.indexes?.link.resolve(title) ?? extras?.createNoteWithTitle?.(title);
+    if (id) extras?.openNote?.(id);
+  };
+
   const handleContentChange = (content: string, skipHistoryGrouping = false) => {
     if (!note) return;
 
@@ -1118,7 +1135,7 @@ export default function EditorArea({
   const embedImageFile = async (file: File) => {
     const check = checkImageFile(file);
     if (!check.ok) {
-      setImageNotice({ title: check.reason === "size" ? "Image not added: too large" : "File not added", text: check.message });
+      setImageNotice({ title: check.reason === "size" ? "Image not added: too large" : "File not added", text: check.message ?? "" });
       return;
     }
     try {
@@ -2805,7 +2822,7 @@ export default function EditorArea({
             <Segmented
               size="sm"
               value={mobileSubTab}
-              onChange={setMobileSubTab}
+              onChange={(v) => setMobileSubTab(v as "edit" | "preview")}
               items={[{ id: "edit", label: "Write" }, { id: "preview", label: "Preview" }]}
             />
           </div>

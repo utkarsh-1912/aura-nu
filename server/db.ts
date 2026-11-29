@@ -49,6 +49,10 @@ export const PLATFORM_INDEXES: Array<{ collection: string; keys: Record<string, 
   { collection: "aura_scim_tokens", keys: { orgId: 1, tokenId: 1 } },
   // agent run audit records: all({ownerEmail})
   { collection: "aura_agent_runs", keys: { ownerEmail: 1 } },
+  // workflows (server/flowsStore.ts): per-owner flows, newest-first run history, run steps
+  { collection: "aura_flows", keys: { ownerEmail: 1 } },
+  { collection: "aura_flow_runs", keys: { ownerEmail: 1, flowId: 1, startedAt: -1 } },
+  { collection: "aura_flow_steps", keys: { ownerEmail: 1 } },
 ];
 // Indexes declared on mongoose schemas (created by mongoose autoIndex on first model use):
 //   notes {userEmail,id} unique · folders {userEmail,id} unique · orgs {id} unique · departments {orgId,id} unique

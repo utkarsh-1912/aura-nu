@@ -18,3 +18,9 @@
   - There is no endpoint to list the caller's orgs; the UI uses `/api/usage.orgId` (one org only).
 - App.tsx: `/org/:orgId` routes may still pass placeholder `orgId="org-aura-main"`; pages read the route param and ignore placeholders ("org-aura-main", "new", "default"). `/org/new` resolves to the user's org or the create flow. Linking "Organisation" from the workspace to `/org/new` is enough.
 - src/ui: `Skeleton` is a `<div>` and cannot be used inside `Stat`'s `<p>`; consider a span variant (local `InlineSkeleton` in OrgShell for now). A `RadioGroup` card component would replace the hand-rolled one in AiPolicySection.
+
+## Follow-up (robustness)
+- Placeholder org ids (`org-aura-main`, `new`, `default`) now resolve via GET /api/me/orgs (first membership); `[]` shows the create-org flow.
+- 503 `org_store_unavailable` shows "Organizations need the database (MONGODB_URI) configured" instead of a generic error.
+- 5xx alerts show the server's `detail`/`error` and the `X-Request-Id` header.
+- Agent Studio no longer requires an org: personal scope, real notes, runs from /api/agents/runs (filtered to the caller).
