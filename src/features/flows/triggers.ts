@@ -6,13 +6,15 @@
 import type { FlowGraph, NoteRef, TriggerKind } from "../../flow/types";
 
 export interface TriggerFlow { id: string; enabled: boolean; graph: FlowGraph }
-export interface RunMeta { trigger: TriggerKind; chain: string[] }
+export interface RunMeta { trigger: TriggerKind; chain: string[]; catchUp?: boolean; missed?: number }
 export type StartRun = (flow: TriggerFlow, input: { note?: NoteRef; payload: Record<string, unknown> }, meta: RunMeta) => Promise<unknown>;
 
 export type NoteEventType = "note.created" | "note.updated" | "note.tagged" | "folder.changed";
 export interface NoteEvent { type: NoteEventType; note: NoteRef; addedTags?: string[]; fromFolder?: string }
 
-export interface TriggerLogEntry { flowId: string; kind: "started" | "skipped" | "error" | "finished"; reason?: string; trigger?: TriggerKind }
+export interface TriggerLogEntry { flowId: string; kind: "started" | "skipped" | "error" | "finished" | "caught_up"; reason?: string; trigger?: TriggerKind }
+/** A trigger fired but no run was started (rate limit, queue, kill switch, loop protection). */
+export interface SkippedFire { trigger: TriggerKind; reason: string; input: { note?: NoteRef; payload: Record<string, unknown> } }
 
 export interface TriggerOptions {
   startRun: StartRun;
@@ -25,6 +27,13 @@ export interface TriggerOptions {
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (h: unknown) => void;
   onLog?: (e: TriggerLogEntry) => void;
+  /** Called for every fire that did not start a run, so hosts can record it in run history. */
+  onSkip?: (flow: TriggerFlow, e: SkippedFire) => void;
+  /** Last time a schedule fired for this flow (persisted by the host). Enables catch-up on open. */
+  lastScheduleFire?: (flowId: string) => number | undefined;
+  onScheduleFire?: (flowId: string, at: number) => void;
+  /** Upper bound when counting missed occurrences (only one catch-up run is started regardless). */
+  maxMissedCount?: number;
 }
 
 // ── cron-lite ──────────────────────────────────────────────────────────────
@@ -98,16 +107,21 @@ export class TriggerEngine {
   private queues = new Map<string, { chain: () => Promise<void>; n: number }>();
   private sched = new Map<string, unknown>();
   private recent = new Map<string, number[]>();
-  private o: Required<Omit<TriggerOptions, "onLog">> & { onLog?: TriggerOptions["onLog"] };
+  private caughtUp = new Set<string>();
+  private o: Required<Omit<TriggerOptions, "onLog" | "onSkip" | "lastScheduleFire" | "onScheduleFire">> & Pick<TriggerOptions, "onLog" | "onSkip" | "lastScheduleFire" | "onScheduleFire">;
 
   constructor(opts: TriggerOptions) {
     this.o = {
-      debounceMs: 2000, selfWriteWindowMs: 15_000, maxChain: 3, maxRunsPerMinute: 10, maxQueue: 20,
+      debounceMs: 2000, selfWriteWindowMs: 15_000, maxChain: 3, maxRunsPerMinute: 10, maxQueue: 20, maxMissedCount: 1000,
       now: Date.now, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h as any), ...opts,
     } as any;
   }
 
   private log(e: TriggerLogEntry) { this.o.onLog?.(e); }
+  private skip(flow: TriggerFlow, trigger: TriggerKind, reason: string, input: { note?: NoteRef; payload: Record<string, unknown> }) {
+    this.log({ flowId: flow.id, kind: "skipped", reason, trigger });
+    try { this.o.onSkip?.(flow, { trigger, reason, input }); } catch { /* host error must not break the engine */ }
+  }
 
   setKillSwitch(on: boolean) {
     this.killed = on;
@@ -137,7 +151,7 @@ export class TriggerEngine {
 
   /** Manual runs bypass the enable switch but never the kill switch. */
   async runManual(flow: TriggerFlow, note?: NoteRef, payload: Record<string, unknown> = {}) {
-    if (this.killed) { this.log({ flowId: flow.id, kind: "skipped", reason: "kill switch", trigger: "manual" }); return; }
+    if (this.killed) { this.skip(flow, "manual", "kill switch", { note, payload }); return; }
     await this.enqueue(flow, { note, payload }, { trigger: "manual", chain: [flow.id] });
   }
 
@@ -176,16 +190,17 @@ export class TriggerEngine {
     const selfFlows = sw && this.o.now() - sw.at < this.o.selfWriteWindowMs ? sw.flows : undefined;
     for (const flow of this.flows) {
       if (!flow.enabled || !this.matches(flow, ev)) continue;
-      if (selfFlows?.has(flow.id)) { this.log({ flowId: flow.id, kind: "skipped", reason: "loop protection: change made by this flow", trigger: ev.type }); continue; }
+      const evInput = { note: ev.note, payload: { event: ev.type, addedTags: ev.addedTags ?? [], fromFolder: ev.fromFolder ?? null } };
+      if (selfFlows?.has(flow.id)) { this.skip(flow, ev.type, "loop protection: change made by this flow", evInput); continue; }
       const chain = selfFlows ? [...selfFlows] : [];
-      if (chain.length >= this.o.maxChain) { this.log({ flowId: flow.id, kind: "skipped", reason: "loop protection: chain too deep", trigger: ev.type }); continue; }
+      if (chain.length >= this.o.maxChain) { this.skip(flow, ev.type, "loop protection: chain too deep", evInput); continue; }
       const pk = `${flow.id}|${ev.note.id}|${ev.type}`;
       const old = this.pending.get(pk);
       if (old) this.o.clearTimer(old.timer);
       const timer = this.o.setTimer(() => {
         this.pending.delete(pk);
         if (this.killed) return;
-        void this.enqueue(flow, { note: ev.note, payload: { event: ev.type, addedTags: ev.addedTags ?? [], fromFolder: ev.fromFolder ?? null } }, { trigger: ev.type, chain: [...chain, flow.id] });
+        void this.enqueue(flow, evInput, { trigger: ev.type, chain: [...chain, flow.id] });
       }, this.o.debounceMs);
       this.pending.set(pk, { flow, ev, chain, timer });
     }
@@ -198,8 +213,27 @@ export class TriggerEngine {
       if (!flow.enabled || t?.kind !== "schedule") continue;
       const spec = parseSchedule(t.config);
       if (!spec) { this.log({ flowId: flow.id, kind: "error", reason: "invalid schedule", trigger: "schedule" }); continue; }
+      if (!this.caughtUp.has(flow.id)) { this.caughtUp.add(flow.id); this.catchUp(flow, spec); }
       this.armOne(flow, spec);
     }
+  }
+
+  /**
+   * Runs once per flow per engine (app open): if at least one scheduled time passed since the last
+   * recorded fire, starts ONE run marked as a catch-up (payload.catchUp, payload.missed). Without a
+   * recorded fire it only records a baseline so the next open can catch up.
+   */
+  private catchUp(flow: TriggerFlow, spec: ScheduleSpec) {
+    const now = this.o.now();
+    const last = this.o.lastScheduleFire?.(flow.id);
+    if (last === undefined || !Number.isFinite(last) || last > now) { this.o.onScheduleFire?.(flow.id, now); return; }
+    let due = nextRun(spec, last);
+    if (due === null || due > now) return;
+    let missed = 0, latest = due;
+    while (due !== null && due <= now && missed < this.o.maxMissedCount) { missed++; latest = due; due = nextRun(spec, due); }
+    this.o.onScheduleFire?.(flow.id, now);
+    this.log({ flowId: flow.id, kind: "caught_up", reason: `${missed} missed run${missed === 1 ? "" : "s"}; running once`, trigger: "schedule" });
+    void this.enqueue(flow, { payload: { scheduledFor: new Date(latest).toISOString(), catchUp: true, missed } }, { trigger: "schedule", chain: [flow.id], catchUp: true, missed });
   }
   private armOne(flow: TriggerFlow, spec: ScheduleSpec) {
     const at = nextRun(spec, this.o.now());
@@ -208,6 +242,7 @@ export class TriggerEngine {
       if (this.killed) return;
       const left = at - this.o.now();
       if (left > 1000) { this.sched.set(flow.id, this.o.setTimer(step, Math.min(left, 60_000))); return; }
+      this.o.onScheduleFire?.(flow.id, at);
       void this.enqueue(flow, { payload: { scheduledFor: new Date(at).toISOString() } }, { trigger: "schedule", chain: [flow.id] });
       this.armOne(flow, spec);
     };
@@ -226,12 +261,12 @@ export class TriggerEngine {
   /** Serializes runs per flow. */
   private enqueue(flow: TriggerFlow, input: { note?: NoteRef; payload: Record<string, unknown> }, meta: RunMeta): Promise<void> {
     const q = this.queues.get(flow.id) ?? { chain: () => Promise.resolve(), n: 0 };
-    if (q.n >= this.o.maxQueue) { this.log({ flowId: flow.id, kind: "skipped", reason: "queue full", trigger: meta.trigger }); return Promise.resolve(); }
-    if (!this.rateOk(flow.id)) { this.log({ flowId: flow.id, kind: "skipped", reason: "rate limit", trigger: meta.trigger }); return Promise.resolve(); }
+    if (q.n >= this.o.maxQueue) { this.skip(flow, meta.trigger, "queue full", input); return Promise.resolve(); }
+    if (!this.rateOk(flow.id)) { this.skip(flow, meta.trigger, "rate limit", input); return Promise.resolve(); }
     q.n++;
     const prevP = (q as any).p ?? Promise.resolve();
     const p: Promise<void> = prevP.then(async () => {
-      if (this.killed) { this.log({ flowId: flow.id, kind: "skipped", reason: "kill switch", trigger: meta.trigger }); return; }
+      if (this.killed) { this.skip(flow, meta.trigger, "kill switch", input); return; }
       this.log({ flowId: flow.id, kind: "started", trigger: meta.trigger });
       try { await this.o.startRun(flow, input, meta); this.log({ flowId: flow.id, kind: "finished", trigger: meta.trigger }); }
       catch (e) { this.log({ flowId: flow.id, kind: "error", reason: (e as Error).message, trigger: meta.trigger }); }

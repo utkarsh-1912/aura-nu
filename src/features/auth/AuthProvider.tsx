@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "firebase/auth";
 import { isFirebaseConfigured } from "./config";
-import { isAuthPath, isProtectedPath, VERIFY_PATH, type AuthStatus, type SessionUser } from "./guards";
+import { isAuthPath, isProtectedPath, needsEmailVerification, VERIFY_PATH, type AuthStatus, type SessionUser } from "./guards";
 import { prefetchWorkspace } from "./prefetch";
 import { safeStorage } from "./storage";
 import { setSentryUser, clearSentryUser } from "../../sentry";
@@ -116,6 +116,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user?.email, status]);
 
+  // Account-synced preferences (src/features/account/preferences.ts): runs only while a verified user is
+  // signed in. Loaded on demand so public pages do not download the sync engine.
+  const syncEmail = status === "authenticated" && user && !needsEmailVerification(user) ? user.email : null;
+  useEffect(() => {
+    if (!syncEmail) return;
+    let stop: (() => void) | null = null;
+    let cancelled = false;
+    import("../account/preferences")
+      .then((m) => {
+        if (!cancelled) stop = m.startPreferencesSync(syncEmail);
+      })
+      .catch((err) => console.warn("Preference sync unavailable:", err));
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [syncEmail]);
+
   const refreshUser = useCallback(async () => {
     const { auth } = await loadFirebaseAuth();
     const cur = auth?.currentUser;
@@ -139,6 +157,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     clearUserCaches();
     clearSentryUser();
+    void import("../account/remote").then((m) => m.resetRemoteOnboarding()).catch(() => undefined);
     for (const k of LEGACY_KEYS) safeStorage.removeItem(k);
     setUser(null);
     setStatus(isFirebaseConfigured ? "anonymous" : "unconfigured");

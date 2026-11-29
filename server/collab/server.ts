@@ -60,6 +60,12 @@ export interface CollabDeps {
   path?: string;
   limits?: Partial<CollabLimits>;
   log?: (event: string, meta?: Record<string, unknown>) => void;
+  /**
+   * Write-back of the shared document to its note (e.g. server/collab/writeback.ts#createNoteWriteback).
+   * Called (serialised with the room's log writes) `debounceMs` after the last edit and once more when
+   * the room is evicted or the server closes, only if the room changed since the last call.
+   */
+  persist?: { onPersist: (room: string, doc: Y.Doc) => Promise<void>; debounceMs?: number };
 }
 
 export interface CollabServer {
@@ -90,8 +96,15 @@ class Room {
   private chain: Promise<unknown> = Promise.resolve();
   ready: Promise<void>;
   closed = false;
+  dirty = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(public name: string, private store: DocStore, private log: NonNullable<CollabDeps["log"]>) {
+  constructor(
+    public name: string,
+    private store: DocStore,
+    private log: NonNullable<CollabDeps["log"]>,
+    private persist?: CollabDeps["persist"],
+  ) {
     this.awareness.setLocalState(null); // the server itself has no presence
     this.ready = this.load();
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
@@ -99,6 +112,10 @@ class Room {
       this.bytes += update.length;
       this.updatesSinceCompact++;
       this.enqueue(() => this.store.append(this.name, update));
+      if (this.persist) {
+        this.dirty = true;
+        this.schedulePersist();
+      }
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, MSG_SYNC);
       syncProtocol.writeUpdate(enc, update);
@@ -119,6 +136,25 @@ class Room {
         this.broadcast(encoding.toUint8Array(enc));
       },
     );
+  }
+
+  private schedulePersist() {
+    if (this.closed) return;
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => void this.runPersist(), this.persist?.debounceMs ?? 5000);
+    (this.persistTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Runs the write-back hook if the doc changed since the last run. Never throws. */
+  runPersist(): Promise<unknown> {
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = null;
+    if (!this.persist || !this.dirty) return this.chain;
+    this.dirty = false;
+    const hook = this.persist.onPersist;
+    return (this.chain = this.chain
+      .then(() => hook(this.name, this.doc))
+      .catch((e) => this.log("persist_error", { room: this.name, err: String(e?.message ?? e) })));
   }
 
   private findConn(origin: unknown): Conn | null {
@@ -158,6 +194,7 @@ class Room {
     this.closed = true;
     await this.ready.catch(() => undefined);
     if (this.updatesSinceCompact > 0) await this.compact();
+    await this.runPersist();
     await this.flush();
     this.awareness.destroy();
     this.doc.destroy();
@@ -210,7 +247,7 @@ export function attachCollabServer(httpServer: Server, deps: CollabDeps): Collab
   const getRoom = (name: string): Room => {
     let r = rooms.get(name);
     if (!r) {
-      r = new Room(name, deps.store, log);
+      r = new Room(name, deps.store, log, deps.persist);
       rooms.set(name, r);
     }
     return r;

@@ -5,24 +5,29 @@ import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import * as Y from "yjs";
 import { Awareness } from "y-protocols/awareness";
-import { seedFromMarkdown, exportMarkdown, applyTextDiff, fnv1a } from "../../src/collab/markdown";
+import { seedOnce, exportMarkdown, applyTextDiff, fnv1a } from "../../src/collab/markdown";
 import { colorForUser, listPeers, makeLocalUser, setLocalUser, uniquePeers } from "../../src/collab/presence";
-import { backoffDelay, createNoteCollab, roomForNote } from "../../src/collab/provider";
+import { backoffDelay, createNoteCollab, assertRoomId } from "../../src/collab/provider";
 import { attachCollabServer } from "../../server/collab/server";
 import { MemoryDocStore } from "../../server/collab/docStore";
 
 describe("markdown seeding", () => {
+  const para = (t: string) => (f: Y.XmlFragment) => {
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText(t)]);
+    f.insert(0, [p]);
+  };
   it("seeds once, exports back", () => {
     const d = new Y.Doc();
-    expect(seedFromMarkdown(d, "# Hi\n\nbody")).toBe(true);
-    expect(seedFromMarkdown(d, "# Hi\n\nbody")).toBe(false);
-    expect(exportMarkdown(d)).toBe("# Hi\n\nbody");
+    expect(seedOnce(d, "body", para("body"))).toBe(true);
+    expect(seedOnce(d, "body", para("body"))).toBe(false);
+    expect(exportMarkdown(d)).toBe("body");
   });
   it("concurrent seeding by two clients does not duplicate", () => {
     const a = new Y.Doc();
     const b = new Y.Doc();
-    seedFromMarkdown(a, "same text");
-    seedFromMarkdown(b, "same text"); // neither has seen the other
+    seedOnce(a, "same text", para("same text"));
+    seedOnce(b, "same text", para("same text")); // neither has seen the other
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
     expect(exportMarkdown(a)).toBe("same text");
@@ -30,9 +35,9 @@ describe("markdown seeding", () => {
   });
   it("does not reseed a doc that has content or was seeded, and ignores empty", () => {
     const d = new Y.Doc();
-    d.getText("body").insert(0, "x");
-    expect(seedFromMarkdown(d, "y")).toBe(false);
-    expect(seedFromMarkdown(new Y.Doc(), "")).toBe(false);
+    para("x")(d.getXmlFragment("prosemirror"));
+    expect(seedOnce(d, "y", para("y"))).toBe(false);
+    expect(seedOnce(new Y.Doc(), "", para("z"))).toBe(false);
     expect(fnv1a("a")).not.toBe(fnv1a("b"));
   });
   it("applyTextDiff makes minimal edits and preserves remote edits", () => {
@@ -73,9 +78,10 @@ describe("backoff", () => {
     expect(backoffDelay(3, { rand: () => 1 })).toBe(2000);
     expect(backoffDelay(50, { rand: () => 1, maxMs: 5000 })).toBe(5000);
   });
-  it("validates note ids", () => {
-    expect(roomForNote("abc_1")).toBe("note:abc_1");
-    expect(() => roomForNote("../x")).toThrow();
+  it("only accepts server-issued room ids", () => {
+    expect(assertRoomId("note:abc_1")).toBe("note:abc_1");
+    expect(() => assertRoomId("abc_1")).toThrow();
+    expect(() => assertRoomId("note:../x")).toThrow();
   });
 });
 
@@ -99,7 +105,7 @@ describe("createNoteCollab against a real server", () => {
     const url = await srv((e) => (e === "a@x.io" || e === "b@x.io" ? "Editor" : null));
     const mk = (email: string) => {
       const c = createNoteCollab({
-        noteId: "n1", serverUrl: url, getToken: async () => email.split("@")[0], user: { email },
+        roomId: "note:n1", serverUrl: url, getToken: async () => email.split("@")[0], user: { email },
         offlinePersistence: false, WebSocketPolyfill: WebSocket as any, maxBackoffMs: 20, maxDeniedAttempts: 3,
       });
       cleanup.push(() => c.destroy());
@@ -108,10 +114,12 @@ describe("createNoteCollab against a real server", () => {
     const a = mk("a@x.io");
     const b = mk("b@x.io");
     await Promise.all([a.whenSynced, b.whenSynced]);
-    a.text.insert(0, "hi");
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText("hi")]);
+    a.fragment.insert(0, [p]);
     const t0 = Date.now();
-    while (b.text.toString() !== "hi" && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 20));
-    expect(b.text.toString()).toBe("hi");
+    while (exportMarkdown(b.doc) !== "hi" && Date.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 20));
+    expect(exportMarkdown(b.doc)).toBe("hi");
     expect(a.status).toBe("connected");
 
     const evil = mk("evil@x.io");

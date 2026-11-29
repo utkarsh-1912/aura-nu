@@ -28,8 +28,22 @@ export function parseSmartFolders(raw: string | null | undefined): SmartFolder[]
 export function loadSmartFolders(email: string): SmartFolder[] {
   try { return parseSmartFolders(localStorage.getItem(smartFoldersKey(email))); } catch { return []; }
 }
+/** Fired on window with `detail: { email }` after saveSmartFolders (local edits and account-sync applies). */
+export const SMART_FOLDERS_EVENT = "aura-smart-folders-change";
+
 export function saveSmartFolders(email: string, list: SmartFolder[]): void {
   try { localStorage.setItem(smartFoldersKey(email), JSON.stringify(list)); } catch { /* quota / private mode: keep in memory only */ }
+  try { if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(SMART_FOLDERS_EVENT, { detail: { email } })); } catch { /* ignore */ }
+}
+
+/** Calls `cb` with the fresh list when this user's smart folders change in this tab or another tab. */
+export function subscribeSmartFolders(email: string, cb: (list: SmartFolder[]) => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const onLocal = (e: Event) => { if ((e as CustomEvent<{ email: string }>).detail?.email === email) cb(loadSmartFolders(email)); };
+  const onStorage = (e: StorageEvent) => { if (e.key === smartFoldersKey(email) || e.key === null) cb(loadSmartFolders(email)); };
+  window.addEventListener(SMART_FOLDERS_EVENT, onLocal);
+  window.addEventListener("storage", onStorage);
+  return () => { window.removeEventListener(SMART_FOLDERS_EVENT, onLocal); window.removeEventListener("storage", onStorage); };
 }
 
 export function upsertSmartFolder(list: SmartFolder[], sf: SmartFolder): SmartFolder[] {

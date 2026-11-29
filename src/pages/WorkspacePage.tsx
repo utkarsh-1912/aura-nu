@@ -39,7 +39,7 @@ import {
 
 import { useNoteIndexes } from "../features/indexes/useNoteIndexes";
 import { useTitleRename } from "../features/indexes/useTitleRename";
-import { loadSmartFolders, saveSmartFolders, upsertSmartFolder, removeSmartFolder, SMART_PREFIX, type SmartFolder } from "../features/smartFolders/store";
+import { loadSmartFolders, subscribeSmartFolders, saveSmartFolders, upsertSmartFolder, removeSmartFolder, SMART_PREFIX, type SmartFolder } from "../features/smartFolders/store";
 import { useLaunchIntents } from "../features/pwa/useLaunchIntents";
 import { applyShare, quickNoteTitle, type SharePayload } from "../features/pwa/shareTarget";
 import { useDesktopBridge } from "../features/desktop/useDesktopBridge";
@@ -1348,7 +1348,11 @@ export default function WorkspacePage({
   // ---- Indexes (backlinks, search), smart folders, link rename, launch intents, desktop bridge ----
   const indexes = useNoteIndexes(notes, activeWorkspaceId, notesHydratedFor === userEmail);
   const [smartFolders, setSmartFolders] = useState<SmartFolder[]>([]);
-  useEffect(() => { setSmartFolders(loadSmartFolders(userEmail)); }, [userEmail]);
+  useEffect(() => {
+    setSmartFolders(loadSmartFolders(userEmail));
+    // Smart folders synced from the account (or edited in another tab) appear without a reload.
+    return subscribeSmartFolders(userEmail, setSmartFolders);
+  }, [userEmail]);
   const handleSaveSmartFolder = (sf: SmartFolder) => {
     setSmartFolders((cur) => { const next = upsertSmartFolder(cur, sf); saveSmartFolders(userEmail, next); return next; });
   };

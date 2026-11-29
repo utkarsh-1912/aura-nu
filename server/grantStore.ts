@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ChainNode, Grant, ResourceType } from "../src/core/acl";
 import type { AclSource } from "./collab/access";
 import type { NoteStore } from "./noteStore";
+import type { SyncedNote } from "../src/core/sync";
 import type { DocCollection } from "./persist";
 
 /**
@@ -39,6 +40,8 @@ export interface ResourceDoc {
   noteId?: string;
   /** Notes: the folder the note currently sits in. Folders: the folder name. */
   folder?: string;
+  /** Notes: the owner's note title at the last registration (shown in "Shared with me"). */
+  title?: string;
   deleted?: boolean;
   grants: StoredGrant[];
   /** Lower-case emails holding a user grant (denormalised so "shared with me" is a lookup, not a scan). */
@@ -56,14 +59,16 @@ export class GrantStore {
   constructor(private col: DocCollection<ResourceDoc>, private now: () => number = Date.now) {}
 
   // ----- ownership registration
-  async registerNote(owner: string, noteId: string, folder: string): Promise<string> {
+  async registerNote(owner: string, noteId: string, folder: string, title?: string): Promise<string> {
     const key = noteKey(owner, noteId);
-    const sig = `${folder}`;
+    const t = typeof title === "string" ? title.slice(0, 500) : undefined;
+    const sig = `${folder}
+${t ?? ""}`;
     if (this.seen.get(key) === sig) return key;
     await this.col.update(docIdOf("note", key), (cur) =>
       cur
-        ? { ...cur, folder, deleted: false }
-        : { kind: "note", ownerEmail: norm(owner), noteId, folder, grants: [], grantees: [], createdAt: this.now() },
+        ? { ...cur, folder, ...(t !== undefined ? { title: t } : {}), deleted: false }
+        : { kind: "note", ownerEmail: norm(owner), noteId, folder, ...(t !== undefined ? { title: t } : {}), grants: [], grantees: [], createdAt: this.now() },
     );
     if (this.seen.size > 50_000) this.seen.clear();
     this.seen.set(key, sig);
@@ -146,6 +151,20 @@ export class GrantStore {
     return removed;
   }
 
+  /** Removes every DIRECT user grant `email` holds on one resource (a grantee leaving a share). Returns the count. */
+  async removeUserGrants(type: "note" | "folder", key: string, email: string): Promise<number> {
+    const e = norm(email);
+    let n = 0;
+    await this.col.update(docIdOf(type, key), (cur) => {
+      n = 0;
+      if (!cur) return null;
+      const grants = cur.grants.filter((g) => !(g.principal.type === "user" && norm(g.principal.email) === e));
+      n = cur.grants.length - grants.length;
+      return n ? { ...cur, grants, grantees: granteesOf(grants) } : cur;
+    });
+    return n;
+  }
+
   // ----- lookups
   async sharedWith(email: string) {
     return this.col.all({ grantees: norm(email) });
@@ -184,6 +203,23 @@ export class GrantStore {
 export const newId = () => randomUUID();
 
 /**
+ * Reads one of `owner`'s notes from the v2 NoteStore (which only exposes a change feed). Pages through
+ * the feed; fine for per-user note counts, and only used on share reads / collab write-back.
+ * Returns null for missing or tombstoned notes.
+ */
+export async function readOwnerNote(store: NoteStore, owner: string, noteId: string, pageSize = 500): Promise<SyncedNote | null> {
+  let since = 0;
+  let found: SyncedNote | null = null;
+  for (let i = 0; i < 10_000; i++) {
+    const page = await store.changes(norm(owner), since, pageSize);
+    for (const n of page.notes) if (n.id === noteId) found = n; // later pages hold newer revisions
+    if (!page.hasMore || page.cursor === since) break;
+    since = page.cursor;
+  }
+  return found && !found.deleted ? found : null;
+}
+
+/**
  * Wraps the v2 NoteStore so a note's owner is recorded when it first passes through PUT, tombstones
  * drop the room and its grants, and notes that predate this feature are backfilled the first time their
  * owner syncs them. Registration failures are logged but never fail a sync (the note is saved; it just
@@ -195,7 +231,7 @@ export function withOwnerRegistration(store: NoteStore, grants: GrantStore, log:
     async changes(email, since, limit) {
       const page = await store.changes(email, since, limit);
       for (const n of page.notes) {
-        if (!n.deleted) void grants.registerNote(email, n.id, safeFolder(n.folder)).catch((e) => log("owner backfill failed", e));
+        if (!n.deleted) void grants.registerNote(email, n.id, safeFolder(n.folder), n.title).catch((e) => log("owner backfill failed", e));
       }
       return page;
     },
@@ -203,7 +239,7 @@ export function withOwnerRegistration(store: NoteStore, grants: GrantStore, log:
       const r = await store.put(email, input, baseRev);
       if (r.status === "ok") {
         try {
-          await grants.registerNote(email, input.id, safeFolder(input.folder));
+          await grants.registerNote(email, input.id, safeFolder(input.folder), input.title);
         } catch (e) {
           log("owner registration failed", e);
         }

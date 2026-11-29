@@ -9,9 +9,10 @@
  */
 import type {
   AgentMessage, AgentNode, ActionNode, AiClient, ApprovalNode, Diff, FlowEdge, FlowGraph, FlowNode,
-  CriticNode, JsonSchema, LoopNode, PortName, RunRecord, RunStatus, RunStore, StepRecord, SubflowNode, SupervisorNode, ToolName, TriggerInput, WorkspaceApi,
+  CriticNode, JsonSchema, LoopNode, PortName, RunRecord, RunStatus, RunStore, RunTriggerInfo, StepRecord, SubflowNode, SupervisorNode, ToolName, TriggerInput, WorkspaceApi,
 } from "./types";
-import { FlowAiError } from "./types";
+import { FlowAiError, isMcpToolRef } from "./types";
+import type { McpCallContext, McpDecision } from "./mcp";
 import { ExprError, evalExpr, exprRefs, renderDeep, renderString, templateRefs } from "./expr";
 import { validateJson } from "./jsonschema";
 import { hasErrors, validateFlow } from "./schema";
@@ -28,12 +29,21 @@ export interface ExecutorDeps {
   newId?: () => string;
   /** Per AI call timeout (complete / agentStep). Default 60s. A timed-out call fails with code TIMEOUT. */
   aiTimeoutMs?: number;
+  /** Registered MCP servers; action nodes naming `mcp:<server>/<tool>` call through it. */
+  mcp?: McpCaller;
+}
+
+/** The part of McpRegistry the executor needs (decide = allow-list + approval policy). */
+export interface McpCaller {
+  decide(q: string, ctx: { tainted: boolean }): McpDecision;
+  call(q: string, args: Record<string, unknown>, ctx: McpCallContext & { tainted?: boolean; approved?: boolean }): Promise<unknown>;
 }
 
 export interface StartOptions {
   input?: TriggerInput;
   dryRun?: boolean;
   startedBy?: string;
+  trigger?: RunTriggerInfo;
 }
 
 export interface ApprovalDecision {
@@ -107,6 +117,7 @@ export class FlowExecutor {
       id: this.newId(), flowId: graph.id, flowVersion: graph.version, graph: clone(graph), status: "running",
       dryRun: !!opts.dryRun, input: clone(opts.input ?? {}), startedBy: opts.startedBy ?? "unknown",
       startedAt: ts, updatedAt: ts, usage: { steps: 0, tokens: 0, activeMs: 0 },
+      ...(opts.trigger ? { trigger: clone(opts.trigger) } : {}),
     };
     await this.deps.store.createRun(run);
     return this.drive(run.id);
@@ -397,8 +408,35 @@ class Session {
     if (rec.tainted) s.tainted.add(node.id);
   }
 
+  /** MCP tool on an action node. Output is always treated as untrusted third-party content. */
+  private async execMcpAction(node: ActionNode, s: Scope, key: string, meta: (e?: Partial<StepMeta>) => StepMeta) {
+    const q = node.tool;
+    const tainted = this.isTainted(collectArgRefs(node.args), s);
+    return this.step(key, meta({ retry: node.retry ?? { maxAttempts: 2, baseDelayMs: 500 }, tainted: true }), async () => {
+      const mcp = this.deps.mcp;
+      if (!mcp) throw new NonRetryable(`MCP tool '${q}' cannot run: no MCP servers are connected in this session`);
+      if (!s.allowed.has(q)) throw new NonRetryable(`tool '${q}' is not in the flow's allow-list`);
+      const d = mcp.decide(q, { tainted });
+      if (!d.allowed) throw new NonRetryable(d.reason);
+      const args = renderDeep(node.args, s.ctx) as Record<string, unknown>;
+      if (d.needsApproval) {
+        const ok = await this.gate(`${key}#gate`, { nodeId: node.id, role: "editor", title: `Approve ${q}`, timeoutMs: 24 * 3_600_000, reason: `external MCP tool '${q}': ${d.reason}${tainted ? " (arguments come from untrusted note content)" : ""}` });
+        if (!ok) throw new NonRetryable("rejected by approver");
+      }
+      const ctx = { idempotencyKey: `${this.run.id}:${key}`, runId: this.run.id, dryRun: this.run.dryRun, tainted, approved: true };
+      try {
+        return { input: args, output: await mcp.call(q, args, ctx) };
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        if (code && ["NOT_REGISTERED", "NOT_ALLOWED", "INVALID_ARGS", "NO_TRANSPORT", "TOO_LARGE", "PROTOCOL", "TOOL_ERROR", "UNAUTHORIZED"].includes(code)) throw new NonRetryable(errMsg(e));
+        throw e;
+      }
+    });
+  }
+
   private async execAction(node: ActionNode, s: Scope, key: string, meta: (e?: Partial<StepMeta>) => StepMeta) {
-    const tool = this.deps.tools[node.tool] as ToolDef | undefined;
+    if (isMcpToolRef(node.tool)) return this.execMcpAction(node, s, key, meta);
+    const tool = this.deps.tools[node.tool as ToolName] as ToolDef | undefined;
     const tainted = this.isTainted(collectArgRefs(node.args), s);
     const outTainted = tainted || !!tool?.returnsUntrusted;
     const rec = await this.step(key, meta({ retry: node.retry ?? DEFAULT_RETRY, tainted: outTainted }), async () => {

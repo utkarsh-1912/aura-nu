@@ -65,8 +65,10 @@ export async function resolveIdentity(req: Request, cfg: AuthConfig): Promise<Au
   // Dev-only fallback for simulated auth. Disabled in production or when Firebase is configured.
   if (!cfg.production && !cfg.projectId) {
     const raw = (req.headers["x-user-email"] as string | undefined)?.trim().toLowerCase();
-    const email = raw && EMAIL_RE.test(raw) ? raw : "sandbox@aura.io";
-    return { ok: true, email, mode: "dev-header" };
+    if (!raw || !EMAIL_RE.test(raw)) {
+      return { ok: false, status: 401, error: "Authentication required" };
+    }
+    return { ok: true, email: raw, mode: "dev-header" };
   }
 
   return { ok: false, status: 401, error: "Authentication required" };

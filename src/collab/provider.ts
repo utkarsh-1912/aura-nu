@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { IndexeddbPersistence } from "y-indexeddb";
 import type { Awareness } from "y-protocols/awareness";
-import { BODY_KEY } from "./markdown";
+import { getFragment } from "./fragment";
 import { makeLocalUser, setLocalUser } from "./presence";
 
 export const SUBPROTOCOL = "aura-collab.v1";
@@ -17,7 +17,8 @@ export function backoffDelay(attempt: number, opts: { baseMs?: number; maxMs?: n
 export type CollabStatus = "connecting" | "connected" | "offline" | "denied" | "closed";
 
 export interface NoteCollabOptions {
-  noteId: string;
+  /** Server-issued room id (`note:<40-hex key>`) from GET /api/v2/shares/room/:noteId or /with-me. */
+  roomId: string;
   /** e.g. wss://collab.example.com/collab. */
   serverUrl: string;
   /** Fresh Firebase ID token for each (re)connect; the token travels in Sec-WebSocket-Protocol, never the URL. */
@@ -34,7 +35,8 @@ export interface NoteCollabOptions {
 
 export interface NoteCollab {
   doc: Y.Doc;
-  text: Y.Text;
+  /** The shared note body (Y.XmlFragment "prosemirror", bound by @tiptap/extension-collaboration). */
+  fragment: Y.XmlFragment;
   awareness: Awareness;
   readonly status: CollabStatus;
   /** Resolves after first server sync (or immediately rejects if denied). */
@@ -44,14 +46,21 @@ export interface NoteCollab {
   destroy(): void;
 }
 
-export function roomForNote(noteId: string): string {
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(noteId)) throw new Error("invalid note id");
-  return `note:${noteId}`;
+/** Room ids the collab server accepts (mirrors server/collab/server.ts ROOM_RE). */
+export const ROOM_ID_RE = /^note:[A-Za-z0-9_-]{1,128}$/;
+
+/**
+ * Validates a server-issued room id. Never derive `note:<noteId>` on the client: rooms are
+ * owner-qualified by the server and bare note ids are always denied.
+ */
+export function assertRoomId(roomId: string): string {
+  if (typeof roomId !== "string" || !ROOM_ID_RE.test(roomId)) throw new Error("invalid room id");
+  return roomId;
 }
 
 export function createNoteCollab(opts: NoteCollabOptions): NoteCollab {
   const doc = new Y.Doc();
-  const room = roomForNote(opts.noteId);
+  const room = assertRoomId(opts.roomId);
   const useIdb = opts.offlinePersistence ?? typeof indexedDB !== "undefined";
   const idb = useIdb ? new IndexeddbPersistence(`aura-collab-${room}`, doc) : null;
   const whenLocalLoaded: Promise<void> = idb ? idb.whenSynced.then(() => undefined) : Promise.resolve();
@@ -150,7 +159,7 @@ export function createNoteCollab(opts: NoteCollabOptions): NoteCollab {
 
   return {
     doc,
-    text: doc.getText(BODY_KEY),
+    fragment: getFragment(doc),
     awareness: provider.awareness,
     get status() {
       return status;

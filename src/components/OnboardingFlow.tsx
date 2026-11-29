@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { saveOnboardingRecord } from "../features/auth/onboarding";
 import { useLocation } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { Alert, Button, Field, Input, Logo, Progress, Select, cn } from "../ui";
@@ -77,7 +78,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       useCase,
       completedAt: new Date().toISOString(),
     };
-    safeStorage.setItem(onboardingKey(user.email), JSON.stringify(record));
+    saveOnboardingRecord(user.email, record); // also notifies the account sync so it reaches the server at once
     if (!safeStorage.getItem(onboardingKey(user.email))) {
       setSaving(false);
       setError("Could not save your setup because browser storage is blocked. Allow site data for this site and try again.");

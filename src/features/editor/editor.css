@@ -68,3 +68,14 @@
 @media (prefers-reduced-motion: no-preference) {
   .aura-note-editor a[data-wikilink] { transition: background-color 120ms ease-out; }
 }
+
+/* Slash block menu (shares the suggest popup chrome) */
+.aura-slash-menu button { min-height: 44px; padding-top: 4px; padding-bottom: 4px; }
+
+/* Find / replace highlights (decorations from src/editor/findReplaceExtension.ts) */
+.aura-note-editor .aura-find-match { background: var(--c-warning-soft); border-radius: 2px; box-shadow: 0 0 0 1px var(--c-warning-soft); }
+.aura-note-editor .aura-find-current { background: var(--c-warning); color: var(--c-fg); }
+
+/* Collaboration carets (CollaborationCaret extension) */
+.aura-note-editor .collaboration-carets__caret { position: relative; margin: 0 -1px; border-left: 1px solid; border-right: 1px solid; word-break: normal; pointer-events: none; }
+.aura-note-editor .collaboration-carets__label { position: absolute; top: -1.4em; left: -1px; font-size: 11px; font-weight: 500; line-height: 1.2; white-space: nowrap; color: var(--c-accent-fg); padding: 1px 4px; border-radius: 4px 4px 4px 0; user-select: none; }

@@ -16,6 +16,12 @@ export const TOOL_NAMES = [
   "dlp_scan",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+/** A tool on a registered MCP server: `mcp:<serverId>/<toolName>` (see src/flow/mcp.ts). */
+export type McpToolRef = `mcp:${string}/${string}`;
+/** Tools an action node / the flow allow-list may name. */
+export type ActionToolName = ToolName | McpToolRef;
+export const MCP_TOOL_RE = /^mcp:[A-Za-z][A-Za-z0-9_-]{0,63}\/[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+export const isMcpToolRef = (t: unknown): t is McpToolRef => typeof t === "string" && MCP_TOOL_RE.test(t);
 
 export type PortName = "ok" | "error" | "true" | "false";
 export type NodeType = "trigger" | "action" | "ai" | "agent" | "branch" | "loop" | "approval" | "subflow" | "supervisor" | "critic";
@@ -68,7 +74,7 @@ export interface TriggerNode extends NodeBase {
 }
 export interface ActionNode extends NodeBase {
   type: "action";
-  tool: ToolName;
+  tool: ActionToolName;
   /** String values are templates; nested objects/arrays are walked. */
   args: Record<string, unknown>;
 }
@@ -163,7 +169,7 @@ export interface FlowBudgets {
 
 export interface FlowPolicy {
   /** Tool allow-list for the whole flow (action + agent nodes must be inside). */
-  allowedTools: ToolName[];
+  allowedTools: ActionToolName[];
   /** Medium/high-risk tools driven by note content need human approval. */
   requireApprovalForUntrusted: boolean;
   /** When true, every write (action/agent/worker) must be reachable only through a critic's 'true' port. */
@@ -258,6 +264,17 @@ export interface RunRecord {
   usage: RunUsage;
   error?: string;
   output?: unknown;
+  /** How the run was started by a trigger (absent for manual Studio runs). */
+  trigger?: RunTriggerInfo;
+}
+
+export interface RunTriggerInfo {
+  kind: TriggerKind;
+  /** Started on app open for schedule occurrences missed while the app was closed. */
+  catchUp?: boolean;
+  missed?: number;
+  /** The trigger fired but no run was executed (this record only documents the fire). */
+  skipped?: string;
 }
 
 export interface RunStore {

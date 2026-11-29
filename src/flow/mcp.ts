@@ -1,7 +1,8 @@
 /**
  * MCP-style external tool registry: typed descriptors, a server/tool allow-list and an approval
- * policy. There is intentionally NO network implementation: the host injects an `McpTransport`.
- * Nothing here is reachable from flows until a host registers a server AND allow-lists its tools.
+ * policy. The network side is injected as an `McpTransport` (src/flow/mcpHttp.ts implements HTTP).
+ * Nothing here is reachable from flows until a host registers a server AND allow-lists its tools,
+ * and the flow's own policy.allowedTools names the tool.
  */
 import type { JsonSchema } from "./types";
 import { validateJson } from "./jsonschema";
@@ -45,8 +46,13 @@ export interface McpDecision {
   reason: string;
 }
 
+export type McpErrorCode =
+  | "NOT_REGISTERED" | "NOT_ALLOWED" | "INVALID_ARGS" | "NO_TRANSPORT"
+  // HTTP transport (src/flow/mcpHttp.ts)
+  | "TIMEOUT" | "TOO_LARGE" | "PROTOCOL" | "TOOL_ERROR" | "UNAUTHORIZED" | "NETWORK";
+
 export class McpError extends Error {
-  constructor(readonly code: "NOT_REGISTERED" | "NOT_ALLOWED" | "INVALID_ARGS" | "NO_TRANSPORT", message: string) {
+  constructor(readonly code: McpErrorCode, message: string) {
     super(message);
     this.name = "McpError";
   }

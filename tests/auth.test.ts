@@ -80,10 +80,10 @@ describe("requireAuth (modes without Firebase)", () => {
     expect(res.status).toBe(401);
   });
 
-  it("dev mode accepts the header and defaults to the sandbox user", async () => {
+  it("dev mode accepts an explicit header and has no default/demo identity", async () => {
     const app = appWith({ production: false });
     expect((await request(app).get("/api/me").set("x-user-email", "dev@x.io")).body.email).toBe("dev@x.io");
-    expect((await request(app).get("/api/me")).body.email).toBe("sandbox@aura.io");
-    expect((await request(app).get("/api/me").set("x-user-email", "../../etc")).body.email).toBe("sandbox@aura.io");
+    expect((await request(app).get("/api/me")).status).toBe(401);
+    expect((await request(app).get("/api/me").set("x-user-email", "../../etc")).status).toBe(401);
   });
 });

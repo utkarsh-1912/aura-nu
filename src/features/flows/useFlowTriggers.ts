@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { apiFetch } from "../../lib/apiClient";
 import type { AiClient } from "../../flow/types";
 import { createRealAiClient } from "./aiClient";
-import { FlowLibrary } from "./flowLibrary";
 import { createFlowRuntime } from "./services";
+import { getFlowSession, readScheduleFires, writeScheduleFire } from "./session";
 import { TriggerEngine } from "./triggers";
 import { toNoteRef, StorageIdempotencyStore, type NoteLike } from "./workspaceApi";
 
@@ -37,10 +37,11 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
   const updRef = useRef(updateNotes); updRef.current = updateNotes;
 
   const rt = useMemo(() => {
-    const library = new FlowLibrary(localStorage, userEmail);
+    const session = getFlowSession(userEmail);
+    const library = session.library;
     const engine: { current?: TriggerEngine } = {};
     const runtime = createFlowRuntime<N>({
-      email: userEmail, storage: localStorage, library, ai: lazyAiClient(),
+      email: userEmail, storage: localStorage, library, ai: lazyAiClient(), store: session.runs, mcp: session.mcp.registry,
       binding: {
         workspaceId,
         getNotes: () => notesRef.current,
@@ -50,19 +51,32 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
     });
     const eng = new TriggerEngine({
       startRun: async (flow, input, meta) => {
-        await runtime.start(flow.graph, input, { startedBy: `trigger:${meta.trigger}` });
+        await runtime.start(flow.graph, input, {
+          startedBy: meta.catchUp ? "trigger:schedule (caught up)" : `trigger:${meta.trigger}`,
+          trigger: { kind: meta.trigger, ...(meta.catchUp ? { catchUp: true, missed: meta.missed } : {}) },
+        });
       },
+      // Every fire gets a run-history entry, including the ones that were not executed.
+      onSkip: (flow, e) => { void runtime.recordSkipped(flow.graph, { trigger: { kind: e.trigger }, reason: e.reason, input: e.input }).catch(() => undefined); },
+      lastScheduleFire: (id) => readScheduleFires(localStorage, userEmail)[id],
+      onScheduleFire: (id, at) => writeScheduleFire(localStorage, userEmail, id, at),
     });
     engine.current = eng;
-    return { library, engine: eng, runtime };
+    return { library, engine: eng, runtime, session };
   }, [userEmail, workspaceId]);
 
   useEffect(() => {
     if (!enabled) return;
+    rt.session.ensureStarted();
     const sync = () => {
       rt.library.reload();
-      rt.engine.setKillSwitch(rt.library.isKilled());
-      rt.engine.setFlows(rt.library.list().map((f) => ({ id: f.id, enabled: f.enabled, graph: f.graph })));
+      const killed = rt.library.isKilled();
+      const flows = rt.library.list();
+      // Paused or disabled flows lose their schedule baseline so re-enabling never replays the gap.
+      const fires = readScheduleFires(localStorage, userEmail);
+      for (const id of Object.keys(fires)) if (killed || !flows.some((f) => f.id === id && f.enabled)) writeScheduleFire(localStorage, userEmail, id, null);
+      rt.engine.setKillSwitch(killed);
+      rt.engine.setFlows(flows.map((f) => ({ id: f.id, enabled: f.enabled, graph: f.graph })));
     };
     sync();
     const unsub = rt.library.subscribe(sync);
@@ -70,7 +84,7 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
     window.addEventListener("storage", onStorage);
     void rt.runtime.recover().catch(() => undefined);
     return () => { unsub(); window.removeEventListener("storage", onStorage); rt.engine.dispose(); };
-  }, [rt, enabled]);
+  }, [rt, enabled, userEmail]);
 
   useEffect(() => {
     if (!enabled) return;

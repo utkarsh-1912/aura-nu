@@ -71,3 +71,52 @@ export function useAuraMode(): [AuraModeId, (id: AuraModeId) => void] {
 
 // Apply the saved mode as early as possible (this module is imported via src/ui/index.ts).
 if (typeof document !== "undefined") applyAuraMode(getAuraMode());
+
+// ── Light/dark preference hook point (account sync) ─────────────────────────────────────────────
+// The light/dark choice is stored under localStorage "theme" ("light" | "dark" | "system"). These helpers
+// let src/features/account/preferences.ts read, apply and observe it without owning the app's theme state.
+
+export type ThemePreference = "light" | "dark" | "system";
+export const THEME_STORAGE_KEY = "theme";
+/** Fired on window with `detail: ThemePreference` whenever setThemePreference runs. */
+export const THEME_EVENT = "aura-theme-change";
+export { EVENT as AURA_MODE_EVENT };
+const isThemePref = (v: unknown): v is ThemePreference => v === "light" || v === "dark" || v === "system";
+
+export function isAuraModeId(v: unknown): v is AuraModeId {
+  return isMode(v);
+}
+
+export function getThemePreference(): ThemePreference {
+  try {
+    const v = localStorage.getItem(THEME_STORAGE_KEY);
+    return isThemePref(v) ? v : "system";
+  } catch {
+    return "system";
+  }
+}
+
+/** Stores the light/dark preference, toggles the `.dark` class and notifies listeners (e.g. App's theme state). */
+export function setThemePreference(t: ThemePreference): void {
+  if (!isThemePref(t)) return;
+  try { localStorage.setItem(THEME_STORAGE_KEY, t); } catch { /* private mode */ }
+  if (typeof document !== "undefined") {
+    const dark = t === "dark" || (t === "system" && typeof window !== "undefined" && !!window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", dark);
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: t }));
+}
+
+/** Subscribe to Aura-mode and light/dark changes made in this tab (and Aura mode across tabs). Returns unsubscribe. */
+export function onAppearanceChange(cb: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const onStorage = (e: StorageEvent) => { if (e.key === STORAGE_KEY || e.key === THEME_STORAGE_KEY || e.key === null) cb(); };
+  window.addEventListener(EVENT, cb);
+  window.addEventListener(THEME_EVENT, cb);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(EVENT, cb);
+    window.removeEventListener(THEME_EVENT, cb);
+    window.removeEventListener("storage", onStorage);
+  };
+}

@@ -12,7 +12,6 @@ import {
   Table as TableIcon,
   Link,
   Image,
-  Upload,
   Eye,
   Edit3,
   Columns,
@@ -48,14 +47,27 @@ import {
   Tag,
   Volume2,
   VolumeX,
-  PenTool
+  PenTool,
+  Users,
 } from "lucide-react";
 import { Note, Workspace, Folder, Settings } from "../types";
 import CodeBlockContainer from "./CodeBlockContainer";
 import TableContainer from "./TableContainer";
-import { Badge, Button, IconButton, Kbd, cn } from "../ui";
+import { Alert, Badge, Button, IconButton, Kbd, Segmented, cn } from "../ui";
+import type { Editor as TipTapEditor, AnyExtension } from "@tiptap/core";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
-import NoteBodyEditor from "../features/editor/NoteBodyEditor";
+import NoteBodyEditor, { type NoteBodyCollab } from "../features/editor/NoteBodyEditor";
+import TipTapToolbar, { LinkPopover } from "../features/editor/TipTapToolbar";
+import FindReplaceBar from "../features/editor/FindReplaceBar";
+import ImageInsertDialog, { type InsertImage } from "../features/editor/ImageInsertDialog";
+import { SLASH_COMMANDS, type SlashCommandId } from "../features/editor/slashCommands";
+import {
+  altFromFileName, checkImageFile, imageMarkdown, readFileAsDataUrl, readViewMode, seedDefaultFlags, writeViewMode, type ViewMode,
+} from "../features/editor/editorPrefs";
+import {
+  CollabSession, FLAG_LIVE_COLLAB, ShareDialogHost, currentCollabUser, hasCollab, hasShareDialog, loadShareDialog, useCollabModule,
+  type CollabSnapshot, type CollabUser,
+} from "../features/editor/sharingBridge";
 import BacklinksPanel from "../features/panels/BacklinksPanel";
 import { FLAG_TIPTAP_EDITOR, useFlag } from "../features/flags";
 import { isEncryptedNote } from "../features/encryption/helpers";
@@ -63,6 +75,12 @@ import { EncryptNoteDialog, EncryptedNotePanel } from "../features/encryption/En
 import type { NoteIndexes } from "../features/indexes/useNoteIndexes";
 import { describeSync, type SyncState } from "./shell/SyncStatus";
 import { LazyVersionHistoryDrawer as VersionHistoryDrawer, prefetch as prefetchPanel } from "./shell/lazyPanels";
+
+const MarkdownPreview = React.lazy(() => import("../features/editor/MarkdownPreview"));
+
+// The rich-text (TipTap) editor is the default: seed its flag once when it was never set, so the Settings
+// switch (same key) shows the real state and an explicit opt-out is preserved.
+seedDefaultFlags();
 
 /** Optional wiring supplied by WorkspacePage (indexes, link navigation, phone back button). */
 export interface EditorExtras {
@@ -134,7 +152,48 @@ export default function EditorArea({
     const label = d.tone === "ok" ? "Saved" : d.tone === "warn" ? "Saved offline" : d.label;
     return { label, dot, detail: d.detail };
   })();
-  const [viewMode, setViewMode] = useState<"edit" | "preview" | "split">("split");
+  // Edit / Split / Preview, remembered per device.
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => readViewMode());
+  const setViewMode = (m: ViewMode) => { setViewModeState(m); writeViewMode(m); };
+  // TipTap instance (null while the legacy editor is used, in Preview, or before the lazy chunk loads).
+  const [tiptapEditor, setTiptapEditor] = useState<TipTapEditor | null>(null);
+  const tiptapActive = tiptapOn && !encrypted;
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [findWithReplace, setFindWithReplace] = useState(false);
+  const [imageNotice, setImageNotice] = useState<{ title: string; text: string } | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  // Live collaboration (flag `aura-flag-live-collab`, TipTap only, needs src/features/sharing/collab.ts).
+  const [collabFlag] = useFlag(FLAG_LIVE_COLLAB);
+  const collabWanted = !!note && collabFlag && tiptapActive && hasCollab && !note.isTrashed && !note.isLocked;
+  const collabMod = useCollabModule(collabWanted);
+  const [collabSnap, setCollabSnap] = useState<CollabSnapshot | null>(null);
+  const [collabUser, setCollabUser] = useState<CollabUser | null>(null);
+  useEffect(() => {
+    if (!collabWanted || collabUser) return;
+    let alive = true;
+    void currentCollabUser().then((u) => { if (alive) setCollabUser(u); });
+    return () => { alive = false; };
+  }, [collabWanted, collabUser]);
+  const collabExtensions = useMemo<AnyExtension[] | null>(() => {
+    if (!collabMod || !collabSnap?.ydoc || !collabSnap.provider || !collabUser) return null;
+    try { return collabMod.getCollabExtensions(collabSnap.ydoc, collabSnap.provider, collabUser); } catch { return null; }
+  }, [collabMod, collabSnap?.ydoc, collabSnap?.provider, collabUser]);
+  const collabSession = useRef(0);
+  const collabKey = useMemo(() => (collabExtensions ? `collab-${++collabSession.current}` : ""), [collabExtensions]);
+  const contentRef = useRef(note?.content ?? "");
+  contentRef.current = note?.content ?? "";
+  const bodyCollab: NoteBodyCollab | null = useMemo(() => {
+    if (!collabExtensions || !collabSnap || !collabMod) return null;
+    const { ydoc } = collabSnap;
+    return {
+      key: collabKey,
+      extensions: collabExtensions,
+      synced: collabSnap.synced,
+      seed: (ed) => { collabMod.seedFromMarkdown?.(ydoc, contentRef.current, ed.extensionManager.extensions); },
+    };
+  }, [collabExtensions, collabKey, collabSnap?.synced, collabMod]);
+  useEffect(() => { setLinkOpen(false); setImageNotice(null); setShareOpen(false); }, [note?.id]);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [slashMenuCoords, setSlashMenuCoords] = useState({ top: 0, left: 0 });
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -689,6 +748,11 @@ export default function EditorArea({
   useEffect(() => {
     const handleUndoRedoShortcuts = (e: KeyboardEvent) => {
       if (!note || note.isLocked || viewMode === "preview") return;
+      // TipTap has its own history (or Yjs undo while collaborating); never double-apply.
+      if (tiptapActive) return;
+      // Typing in other fields (title, tags, find bar) keeps native undo.
+      const t = e.target as HTMLElement | null;
+      if (t && t.closest?.("input, textarea") && !t.closest?.("#editor-pane-container .markdown-body")) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         if (e.shiftKey) {
@@ -708,7 +772,22 @@ export default function EditorArea({
     return () => {
       window.removeEventListener("keydown", handleUndoRedoShortcuts);
     };
-  }, [undoStack, redoStack, note?.content, note?.isLocked, viewMode]);
+  }, [undoStack, redoStack, note?.content, note?.isLocked, viewMode, tiptapActive]);
+
+  // Ctrl/Cmd+F: find, Ctrl/Cmd+H (Ctrl+Alt+F on macOS-like setups): find and replace. Only while the
+  // focus is inside the editor pane, so the browser's own find keeps working elsewhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!note || encrypted || !(e.ctrlKey || e.metaKey)) return;
+      const inPane = !!(e.target as HTMLElement | null)?.closest?.("#editor-pane-container");
+      if (!inPane) return;
+      const k = e.key.toLowerCase();
+      if (k === "f" && !e.shiftKey && !e.altKey) { e.preventDefault(); setFindWithReplace(false); setShowFindBar(true); }
+      else if (k === "h" || (k === "f" && e.altKey)) { e.preventDefault(); setFindWithReplace(true); setShowFindBar(true); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [note?.id, encrypted]);
 
   // Keyboard shortcut support
   useEffect(() => {
@@ -966,31 +1045,22 @@ export default function EditorArea({
     };
   };
 
-  const handleInsertSlashCommand = (command: string) => {
-    let insertedLines: string[] = [""];
-    switch (command) {
-      case "h1":
-        insertedLines = ["# Heading 1"];
-        break;
-      case "h2":
-        insertedLines = ["## Heading 2"];
-        break;
-      case "todo":
-        insertedLines = ["- [ ] Task item"];
-        break;
-      case "bullet":
-        insertedLines = ["- Bullet point"];
-        break;
-      case "code":
-        insertedLines = ["```typescript", "// Write your code here", "```"];
-        break;
-      case "table":
-        insertedLines = ["| Header 1 | Header 2 |", "|---|---|", "| Value 1 | Value 2 |"];
-        break;
-      case "quote":
-        insertedLines = ["> Elegant quote segment here"];
-        break;
+  const handleInsertSlashCommand = (command: SlashCommandId) => {
+    const cmd = SLASH_COMMANDS.find((c) => c.id === command);
+    if (!cmd) return;
+    if (command === "image") {
+      // Remove the typed "/" and open the image dialog.
+      const ls = (note.content || "").split("\n");
+      const idx = editingBlockIndex !== null && editingBlockIndex < ls.length ? editingBlockIndex : ls.length - 1;
+      ls[idx] = (ls[idx] || "").replace(/\/$/, "");
+      const joined = ls.join("\n");
+      setLocalContent(joined);
+      handleContentChange(joined, true);
+      setShowSlashMenu(false);
+      setIsImageModalOpen(true);
+      return;
     }
+    const insertedLines: string[] = [...cmd.markdown];
 
     const currentLines = (note.content || "").split("\n");
     const targetIdx = editingBlockIndex !== null && editingBlockIndex < currentLines.length
@@ -1035,9 +1105,30 @@ export default function EditorArea({
     handleContentChange(lines.join("\n"));
   };
 
-  // Drag and drop: images are embedded (inline data URL, up to 2 MB). Other files are not attached:
-  // there is no file storage backend yet, so nothing pretends to upload them.
-  const MAX_DROP_IMAGE_BYTES = 2 * 1024 * 1024;
+  // Images are embedded in the note as data URLs (size-capped, see editorPrefs). There is no file storage
+  // backend yet, so nothing pretends to upload them; other file types are refused with a message.
+  const insertImage = (img: InsertImage) => {
+    setImageNotice(null);
+    if (tiptapActive && tiptapEditor && !tiptapEditor.isDestroyed) {
+      tiptapEditor.chain().focus().setImage({ src: img.src, alt: img.alt }).run();
+      return;
+    }
+    insertMarkdown(`\n${img.markdown}\n`);
+  };
+  const embedImageFile = async (file: File) => {
+    const check = checkImageFile(file);
+    if (!check.ok) {
+      setImageNotice({ title: check.reason === "size" ? "Image not added: too large" : "File not added", text: check.message });
+      return;
+    }
+    try {
+      const src = await readFileAsDataUrl(file);
+      const alt = altFromFileName(file.name);
+      insertImage({ src, alt, markdown: imageMarkdown(src, alt) });
+    } catch {
+      setImageNotice({ title: "Image not added", text: "The file could not be read. Try again." });
+    }
+  };
   const hasDraggedFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
   const handleDragOver = (e: React.DragEvent) => {
     if (!hasDraggedFiles(e) || !note || note.isLocked) return;
@@ -1053,22 +1144,28 @@ export default function EditorArea({
     if (!hasDraggedFiles(e)) return;
     e.preventDefault();
     setIsDraggingOver(false);
-    if (!note || note.isLocked) return;
-    const file = Array.from(e.dataTransfer.files || []).find((f) => f.type.startsWith("image/"));
-    if (!file || file.size > MAX_DROP_IMAGE_BYTES) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== "string") return;
-      const alt = file.name.replace(/[\[\]]/g, "").replace(/\.[a-z0-9]+$/i, "") || "Image";
-      insertMarkdown(`\n![${alt}](${reader.result})\n`);
-    };
-    reader.readAsDataURL(file);
+    if (!note || note.isLocked || note.isTrashed || encrypted) return;
+    const files = Array.from(e.dataTransfer.files || []);
+    const file = files.find((f) => f.type.startsWith("image/")) ?? files[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setImageNotice({ title: "File not attached", text: "Only images can be added to a note for now. There is no file storage for other attachments yet." });
+      return;
+    }
+    void embedImageFile(file);
   };
 
   // Rollback to historical version
   const handleRestoreVersion = (oldContent: string) => {
     handleContentChange(oldContent);
     setShowHistory(false);
+    // While collaborating the editor follows the shared document, not `value`: apply the restore there
+    // too so it reaches everyone (and becomes one undoable step).
+    if (bodyCollab && tiptapEditor && !tiptapEditor.isDestroyed) {
+      void import("../core/markdown").then(({ markdownToHtml }) => {
+        if (!tiptapEditor.isDestroyed) tiptapEditor.commands.setContent(markdownToHtml(oldContent));
+      });
+    }
   };
 
   // Render inline formatting: code (`), bold (** or __), italic (* or _), and links ([text](url))
@@ -1230,6 +1327,10 @@ export default function EditorArea({
   const handleUnifiedBlockChange = (newVal: string, currentIdx: number, currentLines: string[]) => {
     setEditingBlockContent(newVal);
     if (newVal.endsWith("/")) {
+      // Anchor the menu under the block being edited (fixed positioning, clamped to the viewport).
+      const el = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+      const r = el?.getBoundingClientRect?.();
+      if (r) setSlashMenuCoords({ top: Math.min(r.bottom + 4, window.innerHeight - 360), left: Math.max(8, Math.min(r.left, window.innerWidth - 248)) });
       setShowSlashMenu(true);
     } else {
       setShowSlashMenu(false);
@@ -1783,6 +1884,24 @@ export default function EditorArea({
 
   const lines = localContent.split("\n");
 
+  // View mode layout (encrypted notes always show their own panel).
+  const effectiveMode: ViewMode = encrypted ? "edit" : viewMode;
+  const splitDesktop = effectiveMode === "split" && !isMobile;
+  const splitPhone = effectiveMode === "split" && isMobile;
+  const showEditorPane = effectiveMode === "edit" || splitDesktop || (splitPhone && mobileSubTab === "edit");
+  const showPreviewPane = effectiveMode === "preview" || splitDesktop || (splitPhone && mobileSubTab === "preview");
+  const showFormatting = !isFocusMode && !encrypted && showEditorPane && !note.isTrashed;
+
+  const collabPresence = (() => {
+    const st = collabSnap?.status ?? "connecting";
+    const peers = collabSnap?.peers ?? [];
+    const names = peers.map((p) => p.name).join(", ");
+    if (st === "live") return { dot: "bg-success", label: "Live", detail: peers.length ? `Editing with ${names}` : "Live editing is on. Nobody else is in this note right now.", peers: peers.length };
+    if (st === "offline") return { dot: "bg-warning", label: "Live session offline", detail: "Edits are kept on this device and merge when the connection returns.", peers: peers.length };
+    if (st === "denied") return { dot: "bg-danger", label: "Live editing unavailable", detail: "The live session could not be joined. The note still saves and syncs normally.", peers: 0 };
+    return { dot: "bg-accent motion-safe:animate-pulse", label: "Connecting", detail: "Joining the live session for this note.", peers: 0 };
+  })();
+
   return (
     <div
       id="editor-pane-container"
@@ -1825,7 +1944,7 @@ export default function EditorArea({
             {/* Right Action buttons */}
             <div className="flex items-center gap-1 flex-shrink-0">
               {!note.isTrashed && !note.isArchived && (
-                <div className="relative shrink-0" ref={statusDropdownRef}>
+                <div className="relative shrink-0 max-md:hidden" ref={statusDropdownRef}>
                   <button
                     type="button"
                     aria-haspopup="menu"
@@ -1868,6 +1987,32 @@ export default function EditorArea({
                   )}
                 </div>
               )}
+              {!encrypted && (
+                <Segmented
+                  size="sm"
+                  value={viewMode}
+                  onChange={setViewMode}
+                  className="shrink-0"
+                  items={[
+                    { id: "edit", label: "Edit", icon: <Edit3 size={12} aria-hidden /> },
+                    { id: "split", label: "Split", icon: <Columns size={12} aria-hidden /> },
+                    { id: "preview", label: "Preview", icon: <Eye size={12} aria-hidden /> },
+                  ]}
+                />
+              )}
+
+              {hasShareDialog && !note.isTrashed && (
+                <IconButton
+                  label="Share"
+                  aria-haspopup="dialog"
+                  onClick={() => setShareOpen(true)}
+                  onMouseEnter={() => void loadShareDialog()}
+                  className="max-md:!h-10 max-md:!w-10"
+                >
+                  <Share2 size={15} />
+                </IconButton>
+              )}
+
               {/* Clipboard feedback indicator */}
               {copyFeedback && (
                 <span className="text-[12px] text-success font-medium motion-safe:animate-fade-in hidden sm:inline" role="status">
@@ -1893,6 +2038,7 @@ export default function EditorArea({
                 aria-pressed={showFindBar}
                 onClick={() => {
                   const next = !showFindBar;
+                  setFindWithReplace(false);
                   setShowFindBar(next);
                   if (!next) setFindQuery("");
                 }}
@@ -2450,29 +2596,28 @@ export default function EditorArea({
         </div>
       )}
 
-      {showFindBar && (
-        <div className="flex h-10 items-center gap-2 border-b border-line bg-panel px-3 sm:px-4 text-[13px] select-none">
-          <Search size={13} className="text-fg-subtle shrink-0" />
-          <input
-            type="text"
-            aria-label="Find in note"
-            autoFocus
-            placeholder="Find in note"
-            value={findQuery}
-            onChange={(e) => setFindQuery(e.target.value)}
-            className="min-w-0 flex-grow bg-transparent border-none outline-none focus:ring-0 text-[13px] text-fg placeholder:text-fg-subtle"
+      {showFindBar && !encrypted && (
+        tiptapActive && tiptapEditor && showEditorPane ? (
+          <FindReplaceBar
+            key={`tt-${note.id}-${findWithReplace ? "r" : "f"}`}
+            kind="tiptap"
+            editor={tiptapEditor}
+            readOnly={!!note.isLocked || !!note.isTrashed}
+            startWithReplace={findWithReplace}
+            onClose={() => { setShowFindBar(false); setFindQuery(""); }}
           />
-          <IconButton
-            size="sm"
-            label="Close find"
-            onClick={() => {
-              setShowFindBar(false);
-              setFindQuery("");
-            }}
-          >
-            <X size={13} />
-          </IconButton>
-        </div>
+        ) : (
+          <FindReplaceBar
+            key={`md-${note.id}-${findWithReplace ? "r" : "f"}`}
+            kind="markdown"
+            text={note.content || ""}
+            onReplaceText={(next) => { setLocalContent(next); handleContentChange(next, true); }}
+            onQueryChange={setFindQuery}
+            readOnly={!!note.isLocked || !!note.isTrashed}
+            startWithReplace={findWithReplace}
+            onClose={() => { setShowFindBar(false); setFindQuery(""); }}
+          />
+        )
       )}
 
       {/* Focus Mode Header Overlay (Allows escaping) */}
@@ -2487,8 +2632,20 @@ export default function EditorArea({
         </button>
       )}
 
-      {/* Formatting Toolbar (legacy markdown editor only) */}
-      {!isFocusMode && !tiptapOn && !encrypted && (
+      {/* Formatting toolbar: TipTap commands (default editor) */}
+      {showFormatting && tiptapOn && (
+        <TipTapToolbar
+          editor={tiptapEditor}
+          disabled={!!note.isLocked}
+          onLink={() => setLinkOpen((v) => !v)}
+          onImage={() => setIsImageModalOpen(true)}
+          onSketch={extras?.onOpenSketch}
+        />
+      )}
+      {showFormatting && tiptapOn && <LinkPopover editor={tiptapEditor} open={linkOpen && !note.isLocked} onClose={() => setLinkOpen(false)} />}
+
+      {/* Formatting toolbar (legacy Markdown editor) */}
+      {showFormatting && !tiptapOn && (
         <div
           role="toolbar"
           aria-label="Formatting"
@@ -2629,98 +2786,151 @@ export default function EditorArea({
         </div>
       )}
 
-      {/* Unified Live Document Canvas */}
+      {imageNotice && (
+        <div className="mx-auto w-full max-w-[720px] px-4 pt-3 sm:px-6">
+          <Alert
+            tone="warning"
+            title={imageNotice.title}
+            action={<Button size="sm" variant="ghost" onClick={() => setImageNotice(null)}>Dismiss</Button>}
+          >
+            {imageNotice.text}
+          </Alert>
+        </div>
+      )}
+
+      {/* Document canvas: Edit / Split / Preview */}
       <div className="flex-grow flex flex-col min-h-0 relative">
-        <div
-          ref={previewContainerRef}
-          onScroll={handlePreviewScroll}
-          className="h-full w-full overflow-y-auto bg-surface relative"
-        >
-          {note.isLocked && (
-            <div className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-[720px] px-3 py-2 rounded-lg bg-accent-soft text-[13px] text-accent flex items-center gap-2 select-none">
-              <Lock size={12} className="flex-shrink-0" />
-              <span>This note is locked and read-only. Unlock it from the more actions menu to edit.</span>
-            </div>
-          )}
-
-          {isFocusMode && (
-            <div className="px-4 sm:px-6 pt-8 mx-auto w-full max-w-[720px]">
-              <input
-                type="text"
-                aria-label="Note title"
-                value={note.title}
-                onChange={(e) => onUpdateNote({ ...note, title: e.target.value, updatedAt: new Date().toISOString() })}
-                onBlur={(e) => {
-                  if (!e.target.value.trim()) {
-                    onUpdateNote({ ...note, title: "Untitled Note", updatedAt: new Date().toISOString() });
-                  }
-                }}
-                className="text-[26px] font-semibold leading-tight border-none outline-none focus:ring-0 bg-transparent text-fg placeholder:text-fg-subtle w-full"
-                placeholder="Untitled Note"
-                readOnly={note.isLocked}
-              />
-            </div>
-          )}
-
-          {encrypted ? (
-            <EncryptedNotePanel note={note} onUpdateNote={onUpdateNote} />
-          ) : tiptapOn && extras ? (
-            <div className="mx-auto w-full max-w-[720px] px-4 sm:px-6 pb-8">
-              <NoteBodyEditor
-                key={note.id}
-                noteId={note.id}
-                value={note.content || ""}
-                readOnly={!!note.isLocked || !!note.isTrashed}
-                notes={extras.workspaceNotes ?? []}
-                onChange={(md) => handleContentChange(md)}
-                onOpenLink={(title) => {
-                  const id = extras.indexes?.link.resolve(title) ?? extras.createNoteWithTitle?.(title);
-                  if (id) extras.openNote?.(id);
-                }}
-              />
-            </div>
-          ) : (
-            renderRichPreview()
-          )}
-
-          {/* Floating Notion-like Slash Menu */}
-          {showSlashMenu && (
+        {splitPhone && (
+          <div className="flex h-10 shrink-0 items-center justify-center border-b border-line bg-surface px-3">
+            <Segmented
+              size="sm"
+              value={mobileSubTab}
+              onChange={setMobileSubTab}
+              items={[{ id: "edit", label: "Write" }, { id: "preview", label: "Preview" }]}
+            />
+          </div>
+        )}
+        <div className="flex min-h-0 flex-1">
+          {showEditorPane && (
             <div
-              id="slash-commands-dropdown"
-              ref={slashMenuRef}
-              style={{ top: slashMenuCoords.top, left: slashMenuCoords.left }}
-              className={`fixed z-50 w-60 p-1 rounded-lg shadow-pop border bg-raised flex flex-col max-w-[calc(100vw-1rem)] ${
-                theme === "dark"
-                  ? "bg-panel border-line text-fg"
-                  : "bg-panel border-line text-fg"
-              }`}
+              ref={previewContainerRef}
+              onScroll={(e) => syncSplitScroll(e.currentTarget, previewPaneRef.current)}
+              style={splitDesktop ? { width: `${splitPercentage}%` } : undefined}
+              className={cn("h-full overflow-y-auto bg-surface relative", splitDesktop ? "shrink-0" : "w-full")}
             >
-              <div className="text-[11px] font-medium text-fg-subtle uppercase tracking-wide px-2 py-1.5">
-                Insert block
-              </div>
-              {[
-                { id: "h1", label: "Heading 1", sub: "# Large section title" },
-                { id: "h2", label: "Heading 2", sub: "## Medium subsection" },
-                { id: "todo", label: "Checklist Item", sub: "- [ ] Actionable task" },
-                { id: "bullet", label: "Bullet Point", sub: "- Unordered list item" },
-                { id: "code", label: "Code Block", sub: "``` Syntax highlighted code" },
-                { id: "table", label: "Data Table", sub: "Interactive rows & columns" },
-                { id: "quote", label: "Blockquote", sub: "> Callout or citation" },
-              ].map((cmd) => (
-                <button
-                  key={cmd.id}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    handleInsertSlashCommand(cmd.id);
-                  }}
-                  className={`w-full text-left min-h-10 px-2 py-1.5 rounded-md text-[13px] flex flex-col transition-colors cursor-pointer ${
-                    theme === "dark" ? "hover:bg-hover" : "hover:bg-hover"
-                  }`}
+              {note.isLocked && (
+                <div className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-[720px] px-3 py-2 rounded-lg bg-accent-soft text-[13px] text-accent flex items-center gap-2 select-none">
+                  <Lock size={12} className="flex-shrink-0" />
+                  <span>This note is locked and read-only. Unlock it from the more actions menu to edit.</span>
+                </div>
+              )}
+
+              {isFocusMode && (
+                <div className="px-4 sm:px-6 pt-8 mx-auto w-full max-w-[720px]">
+                  <input
+                    type="text"
+                    aria-label="Note title"
+                    value={note.title}
+                    onChange={(e) => onUpdateNote({ ...note, title: e.target.value, updatedAt: new Date().toISOString() })}
+                    onBlur={(e) => {
+                      if (!e.target.value.trim()) {
+                        onUpdateNote({ ...note, title: "Untitled Note", updatedAt: new Date().toISOString() });
+                      }
+                    }}
+                    className="text-[26px] font-semibold leading-tight border-none outline-none focus:ring-0 bg-transparent text-fg placeholder:text-fg-subtle w-full"
+                    placeholder="Untitled Note"
+                    readOnly={note.isLocked}
+                  />
+                </div>
+              )}
+
+              {encrypted ? (
+                <EncryptedNotePanel note={note} onUpdateNote={onUpdateNote} />
+              ) : tiptapOn ? (
+                <div className="mx-auto w-full max-w-[720px] px-4 sm:px-6 pt-2 pb-8">
+                  <NoteBodyEditor
+                    key={note.id}
+                    noteId={note.id}
+                    value={note.content || ""}
+                    readOnly={!!note.isLocked || !!note.isTrashed}
+                    notes={extras?.workspaceNotes ?? []}
+                    onChange={(md) => handleContentChange(md)}
+                    onOpenLink={openLinkByTitle}
+                    onEditorReady={setTiptapEditor}
+                    onRequestImage={() => setIsImageModalOpen(true)}
+                    onRequestLink={() => setLinkOpen(true)}
+                    onImageFile={(f) => void embedImageFile(f)}
+                    collab={bodyCollab}
+                  />
+                </div>
+              ) : (
+                renderRichPreview()
+              )}
+
+              {/* Legacy editor: floating block menu */}
+              {!tiptapOn && showSlashMenu && (
+                <div
+                  id="slash-commands-dropdown"
+                  ref={slashMenuRef}
+                  role="menu"
+                  aria-label="Insert block"
+                  style={{ top: slashMenuCoords.top, left: slashMenuCoords.left }}
+                  className="fixed z-50 flex max-h-[340px] w-60 max-w-[calc(100vw-1rem)] flex-col overflow-y-auto rounded-lg border border-line bg-raised p-1 text-fg shadow-pop"
                 >
-                  <span className="font-medium text-fg">{cmd.label}</span>
-                  <span className="text-[11px] text-fg-subtle">{cmd.sub}</span>
-                </button>
-              ))}
+                  <div className="text-[11px] font-medium text-fg-subtle uppercase tracking-wide px-2 py-1.5">
+                    Insert block
+                  </div>
+                  {SLASH_COMMANDS.map((cmd) => (
+                    <button
+                      key={cmd.id}
+                      type="button"
+                      role="menuitem"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleInsertSlashCommand(cmd.id);
+                      }}
+                      className="w-full text-left min-h-10 px-2 py-1.5 rounded-md text-[13px] flex flex-col transition-colors cursor-pointer hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <span className="font-medium text-fg">{cmd.label}</span>
+                      <span className="text-[11px] text-fg-subtle">{cmd.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {splitDesktop && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize editor and preview"
+              aria-valuemin={15}
+              aria-valuemax={85}
+              aria-valuenow={Math.round(splitPercentage)}
+              tabIndex={0}
+              onMouseDown={handleDividerMouseDown}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") { e.preventDefault(); setSplitPercentage((p) => Math.max(15, p - 5)); }
+                else if (e.key === "ArrowRight") { e.preventDefault(); setSplitPercentage((p) => Math.min(85, p + 5)); }
+              }}
+              className="w-1.5 shrink-0 cursor-col-resize border-x border-line bg-surface transition-colors hover:bg-hover focus-visible:bg-accent-soft focus-visible:outline-none"
+            />
+          )}
+
+          {showPreviewPane && (
+            <div
+              ref={previewPaneRef}
+              onScroll={(e) => syncSplitScroll(e.currentTarget, previewContainerRef.current)}
+              className="h-full min-w-0 flex-1 overflow-y-auto bg-surface"
+              aria-label="Preview"
+            >
+              <div className="mx-auto w-full max-w-[720px] px-4 py-6 sm:px-6 md:py-8">
+                {splitDesktop && <div className="mb-3 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">Preview</div>}
+                <React.Suspense fallback={<div className="text-[13px] text-fg-subtle">Loading preview</div>}>
+                  <MarkdownPreview markdown={note.content || ""} onOpenLink={openLinkByTitle} />
+                </React.Suspense>
+              </div>
             </div>
           )}
         </div>
@@ -2730,6 +2940,7 @@ export default function EditorArea({
           <React.Suspense fallback={null}>
             <VersionHistoryDrawer
               versions={note.versionHistory || []}
+              currentContent={note.content || ""}
               onRestore={handleRestoreVersion}
               onClose={() => setShowHistory(false)}
             />
@@ -2751,6 +2962,19 @@ export default function EditorArea({
             >
               {note.isTrashed ? "Trashed" : note.isArchived ? "Archived" : note.status || "Draft"}
             </Badge>
+            {collabWanted && (
+              <span className="inline-flex min-w-0 items-center gap-1.5" role="status" title={collabPresence.detail}>
+                <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", collabPresence.dot)} />
+                <span className="truncate">{collabPresence.label}</span>
+                {collabPresence.peers > 0 && (
+                  <span className="inline-flex shrink-0 items-center gap-1 tabular-nums">
+                    <Users size={12} aria-hidden />
+                    {collabPresence.peers}
+                    <span className="sr-only"> {collabPresence.peers === 1 ? "other person" : "other people"} editing</span>
+                  </span>
+                )}
+              </span>
+            )}
           </div>
 
           {/* Auto save indicator / Manual save button */}
@@ -2783,316 +3007,17 @@ export default function EditorArea({
         onClose={() => setEncryptOpen(false)}
         onEncrypted={(n) => onUpdateNote(n)}
       />
-      <ImageUploadModal
-        isOpen={isImageModalOpen}
+      <ImageInsertDialog
+        open={isImageModalOpen}
         onClose={() => setIsImageModalOpen(false)}
-        onInsert={(markdown) => insertMarkdown(markdown)}
-        theme={theme}
+        onInsert={insertImage}
       />
-    </div>
-  );
-}
-
-interface ImageUploadModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onInsert: (markdown: string) => void;
-  theme: "light" | "dark";
-}
-
-function ImageUploadModal({ isOpen, onClose, onInsert, theme }: ImageUploadModalProps) {
-  const [activeTab, setActiveTab] = useState<"upload" | "url">("upload");
-  const [file, setFile] = useState<File | null>(null);
-  const [url, setUrl] = useState("");
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem("aura-imgbb-key") || "");
-  const [caption, setCaption] = useState("");
-  const [width, setWidth] = useState("");
-  const [height, setHeight] = useState("");
-  const [align, setAlign] = useState<"left" | "center" | "right">("center");
-  const [isUploading, setIsUploading] = useState(false);
-  const [error, setError] = useState("");
-
-  if (!isOpen) return null;
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const selectedFile = e.target.files[0];
-      setFile(selectedFile);
-      if (!caption) {
-        setCaption(selectedFile.name.replace(/\.[^/.]+$/, ""));
-      }
-      setError("");
-    }
-  };
-
-  const handleUploadAndInsert = async () => {
-    setError("");
-    if (activeTab === "upload") {
-      if (!file) {
-        setError("Please select an image file first.");
-        return;
-      }
-      if (!apiKey.trim()) {
-        setError("An ImgBB API key is required to upload. You can get one for free at imgbb.com.");
-        return;
-      }
-
-      setIsUploading(true);
-      try {
-        localStorage.setItem("aura-imgbb-key", apiKey.trim());
-        const formData = new FormData();
-        formData.append("image", file);
-
-        const res = await fetch(`https://api.imgbb.com/1/upload?key=${apiKey.trim()}`, {
-          method: "POST",
-          body: formData,
-        });
-
-        if (!res.ok) {
-          throw new Error("Upload failed. Check your API key or network connection.");
-        }
-
-        const data = await res.json();
-        const uploadedUrl = data.data.url;
-        insertFormattedImage(uploadedUrl);
-      } catch (err: any) {
-        setError(err.message || "Something went wrong during upload.");
-      } finally {
-        setIsUploading(false);
-      }
-    } else {
-      if (!url.trim()) {
-        setError("Please enter a valid image URL.");
-        return;
-      }
-      insertFormattedImage(url.trim());
-    }
-  };
-
-  const insertFormattedImage = (finalUrl: string) => {
-    let markdown = "";
-    const altText = caption.trim() || "Image";
-    
-    if (width.trim() || height.trim() || align !== "center") {
-      let style = "";
-      if (align === "left") style = "float: left; margin-right: 1em;";
-      else if (align === "right") style = "float: right; margin-left: 1em;";
-      else style = "display: block; margin: 0 auto;";
-
-      markdown = `<img src="${finalUrl}" alt="${altText}" ${
-        width ? `width="${width}" ` : ""
-      }${height ? `height="${height}" ` : ""}${style ? `style="${style}"` : ""} />`;
-    } else {
-      markdown = `![${altText}](${finalUrl})`;
-    }
-
-    onInsert(markdown);
-    onClose();
-    setFile(null);
-    setUrl("");
-    setCaption("");
-    setWidth("");
-    setHeight("");
-    setAlign("center");
-  };
-
-  return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 select-none cursor-pointer"
-    >
-      <div
-        className="w-full max-w-md rounded-lg shadow-pop border border-line overflow-hidden p-5 flex flex-col gap-4 animate-fade-in bg-panel text-fg cursor-default"
-      >
-        <div className="flex justify-between items-center pb-2.5 border-b border-line">
-          <h3 className="font-semibold text-sm flex items-center gap-2">
-            <Upload size={14} className="text-accent" />
-            Upload & Edit Image
-          </h3>
-          <button onClick={onClose} className="p-1 rounded hover:bg-hover text-fg-muted cursor-pointer max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center">
-            <X size={14} />
-          </button>
-        </div>
-
-        {/* Tabs switcher */}
-        <div className="flex border-b border-line">
-          <button
-            onClick={() => {
-              setActiveTab("upload");
-              setError("");
-            }}
-            className={`flex-grow pb-2 max-md:min-h-10 text-xs font-semibold text-center border-b-2 cursor-pointer transition-all ${
-              activeTab === "upload"
-                ? "border-accent/40 text-accent"
-                : "border-transparent text-fg-subtle hover:text-fg-muted"
-            }`}
-          >
-            Upload to ImgBB
-          </button>
-          <button
-            onClick={() => {
-              setActiveTab("url");
-              setError("");
-            }}
-            className={`flex-grow pb-2 max-md:min-h-10 text-xs font-semibold text-center border-b-2 cursor-pointer transition-all ${
-              activeTab === "url"
-                ? "border-accent/40 text-accent"
-                : "border-transparent text-fg-subtle hover:text-fg-muted"
-            }`}
-          >
-            Insert Image URL
-          </button>
-        </div>
-
-        {error && (
-          <div className="p-3 text-[11px] font-semibold border border-danger/40 bg-danger-soft text-danger rounded-lg leading-relaxed">
-            {error}
-          </div>
-        )}
-
-        <div className="flex flex-col gap-3.5 text-xs">
-          {activeTab === "upload" ? (
-            <>
-              {/* ImgBB API Key Field */}
-              <div className="flex flex-col gap-1">
-                <div className="flex justify-between items-center">
-                  <label className="text-[10px] font-bold text-fg-subtle uppercase tracking-wider">ImgBB API Key</label>
-                  <a
-                    href="https://api.imgbb.com/"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[9.5px] text-accent hover:underline font-semibold"
-                  >
-                    Get Key
-                  </a>
-                </div>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Paste your 32-character ImgBB API key..."
-                  className={`w-full px-3 py-2 max-md:min-h-10 rounded-lg border outline-none font-mono ${
-                    theme === "dark" ? "bg-panel border-line text-fg placeholder:text-fg-subtle" : "bg-panel border-line text-fg placeholder:text-fg-subtle"
-                  }`}
-                />
-              </div>
-
-              {/* File Select */}
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-fg-subtle uppercase tracking-wider">Select Image</label>
-                <div className="flex items-center gap-2">
-                  <label
-                    className={`flex-grow px-3 py-2 max-md:min-h-10 rounded-lg border border-dashed flex items-center justify-center gap-1.5 cursor-pointer text-center text-fg-muted hover:bg-hover transition-colors ${
-                      file ? "border-success/40 bg-success-soft text-success" : "border-line"
-                    }`}
-                  >
-                    <Upload size={12} />
-                    <span className="truncate max-w-[200px]">
-                      {file ? file.name : "Choose file..."}
-                    </span>
-                    <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
-                  </label>
-                </div>
-              </div>
-            </>
-          ) : (
-            /* From URL */
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-fg-subtle uppercase tracking-wider">Image Address (URL)</label>
-              <input
-                type="text"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://example.com/image.png"
-                className={`w-full px-3 py-2 max-md:min-h-10 rounded-lg border outline-none ${
-                  theme === "dark" ? "bg-panel border-line text-fg placeholder:text-fg-subtle" : "bg-panel border-line text-fg placeholder:text-fg-subtle"
-                }`}
-              />
-            </div>
-          )}
-
-          {/* EDIT DETAILS SECTION (Alt text, width, alignment) */}
-          <div className="border-t border-line pt-3 flex flex-col gap-3">
-            <span className="text-[10px] font-bold text-fg-subtle uppercase tracking-wider">Image Configurations</span>
-
-            {/* Alt / Caption */}
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-medium text-fg-muted">Caption / Alternative text</label>
-              <input
-                type="text"
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                placeholder="Optional description of the image"
-                className={`w-full px-3 py-2 max-md:min-h-10 rounded-lg border outline-none ${
-                  theme === "dark" ? "bg-panel border-line text-fg placeholder:text-fg-subtle" : "bg-panel border-line text-fg placeholder:text-fg-subtle"
-                }`}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              {/* Width / Height */}
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-medium text-fg-muted">Width (e.g. 300, 100%)</label>
-                <input
-                  type="text"
-                  value={width}
-                  onChange={(e) => setWidth(e.target.value)}
-                  placeholder="Auto"
-                  className={`w-full px-3 py-1.5 rounded-lg border outline-none ${
-                    theme === "dark" ? "bg-panel border-line text-fg" : "bg-panel border-line text-fg"
-                  }`}
-                />
-              </div>
-
-              {/* Alignment */}
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-medium text-fg-muted">Alignment</label>
-                <select
-                  value={align}
-                  onChange={(e) => setAlign(e.target.value as any)}
-                  className={`w-full px-3 py-1.5 rounded-lg border outline-none font-semibold ${
-                    theme === "dark" ? "bg-panel border-line text-fg" : "bg-panel border-line text-fg"
-                  }`}
-                >
-                  <option value="center">Center</option>
-                  <option value="left">Left (Float)</option>
-                  <option value="right">Right (Float)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex justify-end gap-2.5 pt-2 border-t border-line animate-fade-in">
-          <button
-            onClick={onClose}
-            className={`px-4 py-2 max-md:min-h-10 rounded-lg text-xs font-semibold border ${
-              theme === "dark" ? "border-line text-fg-muted hover:bg-hover" : "border-line text-fg-muted hover:bg-hover"
-            }`}
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleUploadAndInsert}
-            disabled={isUploading}
-            className="px-4 py-2 max-md:min-h-10 bg-accent hover:bg-accent-hover text-accent-fg font-bold rounded-lg text-xs flex items-center justify-center gap-1.5 shadow-soft cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isUploading ? (
-              <>
-                <div className="w-3 h-3 rounded-full border border-white/20 border-t-white animate-spin"></div>
-                <span>Uploading...</span>
-              </>
-            ) : (
-              <span>Insert Image</span>
-            )}
-          </button>
-        </div>
-      </div>
+      {hasShareDialog && (
+        <ShareDialogHost noteId={note.id} noteTitle={note.title || "Untitled Note"} open={shareOpen} onClose={() => setShareOpen(false)} />
+      )}
+      {collabMod && collabWanted && (
+        <CollabSession key={note.id} mod={collabMod} noteId={note.id} enabled={collabWanted} selfEmail={collabUser?.email} onChange={setCollabSnap} />
+      )}
     </div>
   );
 }

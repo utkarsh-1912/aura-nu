@@ -103,8 +103,12 @@ export default function TestRunPanel(p: Props) {
               className="flex min-h-10 items-center gap-3 rounded-md border border-line bg-panel px-3 py-2 text-left text-[12px] transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               <Badge tone={STATUS_TONE[r.status] ?? "neutral"}>{r.status}</Badge>
-              <span className="min-w-0 flex-1 truncate text-fg">{r.graph.name}{r.dryRun ? " · dry-run" : ""}</span>
-              <span className="flex items-center gap-1 font-mono text-fg-subtle"><Clock size={11} aria-hidden />{new Date(r.startedAt).toLocaleTimeString()}</span>
+              {r.trigger?.catchUp && <Badge tone="accent">Caught up{r.trigger.missed && r.trigger.missed > 1 ? ` (${r.trigger.missed} missed)` : ""}</Badge>}
+              <span className="min-w-0 flex-1 truncate text-fg">
+                {r.graph.name}{r.dryRun ? " · dry-run" : ""}
+                <span className="text-fg-muted">{r.trigger ? ` · ${r.trigger.skipped ? `${r.trigger.kind} fired, not run: ${r.trigger.skipped}` : r.trigger.kind}` : ""}</span>
+              </span>
+              <span className="flex items-center gap-1 font-mono text-fg-subtle"><Clock size={11} aria-hidden />{new Date(r.startedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
             </button>
           )))}
           {tab === "run" && !p.run && (

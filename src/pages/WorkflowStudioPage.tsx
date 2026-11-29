@@ -4,22 +4,26 @@ import {
   type Node, type Edge, type NodeChange, type EdgeChange, type Connection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2, MoreHorizontal } from "lucide-react";
-import { Badge, Button, Dialog, Field, IconButton, Menu, Select, Switch, Textarea } from "../ui";
+import { LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2, MoreHorizontal, Plug, ArrowLeft } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Badge, Button, Dialog, Field, IconButton, LogoMark, Menu, Select, Spinner, Switch, Textarea } from "../ui";
 import { OrgTopBar } from "../components/org/OrgShell";
+import McpServersPanel from "../components/flow/McpServersPanel";
+import { getFlowSession, type FlowSession } from "../features/flows/session";
+import type { SyncStatus } from "../features/flows/flowSync";
 import { useResolvedOrgId } from "../components/org/orgApi";
 import FlowNodeView, { type FlowNodeData } from "../components/flow/FlowNodeView";
 import NodePalette, { newNode } from "../components/flow/NodePalette";
 import NodeInspector from "../components/flow/NodeInspector";
 import TestRunPanel from "../components/flow/TestRunPanel";
-import { FlowLibrary, MAX_VERSIONS, type StoredFlow } from "../features/flows/flowLibrary";
+import { MAX_VERSIONS, type StoredFlow } from "../features/flows/flowLibrary";
 import { createFlowRuntime } from "../features/flows/services";
 import { localBinding, readLocalNotes } from "../features/flows/localBinding";
 import { toNoteRef, type NoteLike } from "../features/flows/workspaceApi";
 import { lazyAiClient } from "../features/flows/useFlowTriggers";
 import { autoLayout, hasErrors, parseFlowJson, validateFlow, NODE_PORTS } from "../flow/schema";
 import { FLOW_TEMPLATES, cloneTemplateFlow } from "../flow/templates";
-import type { FlowGraph, FlowNode, NodeType, NoteRef, PortName, RunRecord, StepRecord } from "../flow/types";
+import type { ActionToolName, FlowGraph, FlowNode, NodeType, NoteRef, PortName, RunRecord, StepRecord } from "../flow/types";
 
 interface Props {
   userEmail: string;
@@ -74,25 +78,53 @@ const TEST_INPUT: NoteRef = {
 
 const LEGACY_KEY = "aura.flow.current.v1";
 
-function openLibrary(email: string): FlowLibrary {
-  const lib = new FlowLibrary(localStorage, email);
-  if (lib.list().length === 0) {
-    let g: FlowGraph | null = null;
-    try { const p = parseFlowJson(localStorage.getItem(LEGACY_KEY) ?? ""); g = p.flow ?? null; } catch { /* none */ }
-    lib.create(g ?? autoLayout(cloneTemplateFlow(FLOW_TEMPLATES[0].id, `flow_${Date.now().toString(36)}`), true));
-  }
-  return lib;
+/** Seeds a starter flow only after the account copy was checked, so a new device does not add duplicates. */
+function seedIfEmpty(session: FlowSession) {
+  const lib = session.library;
+  if (lib.list().length > 0) return;
+  let g: FlowGraph | null = null;
+  try { const p = parseFlowJson(localStorage.getItem(LEGACY_KEY) ?? ""); g = p.flow ?? null; } catch { /* none */ }
+  lib.create(g ?? autoLayout(cloneTemplateFlow(FLOW_TEMPLATES[0].id, `flow_${Date.now().toString(36)}`), true));
 }
 
-type Modal = null | "templates" | "json" | "versions" | "delete" | "live";
+type Modal = null | "templates" | "json" | "versions" | "delete" | "live" | "mcp";
 
-function Designer({ userEmail, activeTheme }: Props) {
+/** Header for users without an organisation: workflows run in their personal scope. */
+function PersonalTopBar() {
+  const navigate = useNavigate();
+  return (
+    <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
+      <IconButton label="Back to workspace" onClick={() => navigate("/")} className="h-10 w-10 sm:h-8 sm:w-8">
+        <ArrowLeft size={16} />
+      </IconButton>
+      <LogoMark size={20} />
+      <span className="text-[13px] font-medium text-fg">Workflows</span>
+      <Badge>Personal</Badge>
+    </header>
+  );
+}
+
+function SyncBadge({ status }: { status: SyncStatus }) {
+  const label = status.state === "syncing" ? "Saving to account"
+    : status.state === "offline" ? `Offline: ${status.pending ? "changes kept on this device" : "using this device's copy"}`
+    : status.state === "error" ? "Not saved to account"
+    : status.pending ? "Changes pending" : "Saved to account";
+  const tone = status.state === "error" ? "danger" : status.state === "offline" || status.pending ? "warning" : "neutral";
+  return <span title={status.error ?? undefined}><Badge tone={tone}>{label}</Badge></span>;
+}
+
+function Designer({ userEmail, activeTheme, session }: Props & { session: FlowSession }) {
   const dark = activeTheme === "dark";
   const orgRes = useResolvedOrgId();
   const orgId = orgRes.state === "resolved" ? orgRes.orgId : null;
+  const personal = orgRes.state === "none" || orgRes.state === "error";
   const rf = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
-  const library = useMemo(() => openLibrary(userEmail), [userEmail]);
+  const library = session.library;
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => session.sync.getStatus());
+  useEffect(() => session.sync.onStatus(setSyncStatus), [session]);
+  const [mcpTools, setMcpTools] = useState(() => session.mcp.toolRefs());
+  useEffect(() => session.mcp.subscribe(() => setMcpTools(session.mcp.toolRefs())), [session]);
   const [stored, setStored] = useState<StoredFlow[]>(() => library.list());
   const [activeId, setActiveId] = useState<string>(() => {
     const q = new URLSearchParams(window.location.search).get("flow");
@@ -122,20 +154,23 @@ function Designer({ userEmail, activeTheme }: Props) {
     return () => { window.removeEventListener("storage", refreshNotes); window.removeEventListener("focus", refreshNotes); };
   }, [userEmail]);
 
+  // The active flow can disappear (deleted on another device and removed by sync): fall back to the first.
   const entry = stored.find((f) => f.id === activeId) ?? stored[0];
   const flow = entry.graph;
+  useEffect(() => { if (entry.id !== activeId) setActiveId(entry.id); }, [entry.id, activeId]);
 
   // Two runtimes: the user's real notes (localStorage backup, picked up by sync on next load) and an in-memory sandbox.
   const runtimes = useMemo(() => {
     const ai = lazyAiClient();
-    const real = createFlowRuntime({ email: userEmail, storage: localStorage, library, ai, binding: localBinding(localStorage, userEmail) });
+    const mcp = session.mcp.registry;
+    const real = createFlowRuntime({ email: userEmail, storage: localStorage, library, ai, store: session.runs, mcp, binding: localBinding(localStorage, userEmail) });
     let box: NoteLike[] = [{ ...TEST_INPUT }];
     const sandbox = createFlowRuntime({
-      email: `${userEmail}:sandbox`, storage: localStorage, library, ai, store: real.store,
+      email: `${userEmail}:sandbox`, storage: localStorage, library, ai, store: real.store, mcp,
       binding: { getNotes: () => box, updateNotes: (n) => { box = n; }, getReminders: () => [], updateReminders: () => undefined },
     });
     return { real, sandbox, resetSandbox: (n: NoteRef) => { box = [{ ...n }]; } };
-  }, [userEmail, library]);
+  }, [userEmail, library, session]);
 
   const setFlow = useCallback((f: FlowGraph | ((p: FlowGraph) => FlowGraph)) => {
     const cur = library.get(activeId)?.graph;
@@ -244,7 +279,18 @@ function Designer({ userEmail, activeTheme }: Props) {
   };
 
   const refreshHistory = async () => setHistory(await runtimes.real.store.listRuns(activeId));
-  useEffect(() => { void refreshHistory(); }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void refreshHistory();
+    // Runs from other devices (and trigger fires) come from the server.
+    void session.runs.pull(activeId).then((ok) => { if (ok) void refreshHistory(); });
+  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleMcpTool = (ref: string, on: boolean) => setFlow((f) => {
+    const has = f.policy.allowedTools.includes(ref as ActionToolName);
+    if (on === has) return f;
+    const allowedTools = on ? [...f.policy.allowedTools, ref as ActionToolName] : f.policy.allowedTools.filter((t) => t !== ref);
+    return { ...f, policy: { ...f.policy, allowedTools } };
+  });
 
   const refresh = async (r: RunRecord) => {
     setRun(r);
@@ -287,7 +333,7 @@ function Designer({ userEmail, activeTheme }: Props) {
   return (
     <div className="flex h-screen w-full flex-col bg-surface text-fg">
       <style>{FLOW_THEME_CSS}</style>
-      <OrgTopBar orgId={orgId} />
+      {personal ? <PersonalTopBar /> : <OrgTopBar orgId={orgId} />}
       <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Select aria-label="Workflow" className="h-8 w-36 sm:w-44" value={entry.id} onChange={(e) => switchTo(e.target.value)}>
@@ -304,6 +350,7 @@ function Designer({ userEmail, activeTheme }: Props) {
             {errorCount ? <XCircle size={12} aria-hidden /> : <CheckCircle2 size={12} aria-hidden />}
             {errorCount ? `${errorCount} error${errorCount > 1 ? "s" : ""}` : "Valid"}
           </Badge>
+          <span className="hidden md:inline"><SyncBadge status={syncStatus} /></span>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-2 text-[12px] text-fg-muted">
@@ -325,6 +372,7 @@ function Designer({ userEmail, activeTheme }: Props) {
             )}
             items={[
               { id: "versions", label: "Version history", icon: <History size={14} />, onSelect: () => setModal("versions") },
+              { id: "mcp", label: "MCP servers", icon: <Plug size={14} />, onSelect: () => setModal("mcp") },
               { id: "dup", label: "Duplicate", icon: <Copy size={14} />, onSelect: () => { const d = library.duplicate(activeId); if (d) switchTo(d.id); } },
               { id: "json", label: "Import / edit JSON", icon: <Upload size={14} />, onSelect: openJson },
               { id: "export", label: "Export JSON", icon: <Download size={14} />, onSelect: download },
@@ -373,6 +421,7 @@ function Designer({ userEmail, activeTheme }: Props) {
         </div>
         {sel && (
           <NodeInspector node={sel} allowedTools={flow.policy.allowedTools}
+            mcpTools={mcpTools.map((t) => ({ ref: t.ref, label: `${t.server.label}: ${t.tool.name}` }))}
             issues={issues.filter((i) => issueNode(i.path) === sel.id)} onChange={updateNode} onDelete={() => deleteNode(sel.id)} />
         )}
       </div>
@@ -426,7 +475,7 @@ function Designer({ userEmail, activeTheme }: Props) {
         open={modal === "delete"}
         onClose={() => setModal(null)}
         title="Delete workflow?"
-        description={`"${flow.name}" and its saved versions will be removed from this device. Run history is kept.`}
+        description={`"${flow.name}" and its saved versions will be removed from your account on every device. Run history is kept.`}
         size="sm"
         footer={<Button variant="danger" onClick={() => { const rest = stored.filter((f) => f.id !== activeId); library.remove(activeId); setModal(null); switchTo(rest[0].id); }}>Delete workflow</Button>}
       >
@@ -444,6 +493,10 @@ function Designer({ userEmail, activeTheme }: Props) {
         <p className="text-[13px] text-fg-muted">Note: {runNote.title || "Untitled"}. AI steps call the Aura AI API.</p>
       </Dialog>
 
+      <Dialog open={modal === "mcp"} onClose={() => setModal(null)} title="MCP servers" description="External tools for action nodes. Calls need approval unless you change the policy." size="lg">
+        <McpServersPanel manager={session.mcp} allowedTools={flow.policy.allowedTools} onToggleTool={toggleMcpTool} />
+      </Dialog>
+
       <Dialog
         open={!!runError}
         onClose={() => setRunError(null)}
@@ -457,10 +510,31 @@ function Designer({ userEmail, activeTheme }: Props) {
   );
 }
 
+/** Loads the account copy of the user's flows (or the local cache when offline) before showing the designer. */
+function StudioGate(props: Props) {
+  const session = useMemo(() => getFlowSession(props.userEmail), [props.userEmail]);
+  const [ready, setReady] = useState(() => session.library.list().length > 0);
+  useEffect(() => {
+    session.ensureStarted();
+    if (ready) return;
+    let live = true;
+    void session.sync.syncNow().finally(() => { if (!live) return; seedIfEmpty(session); setReady(true); });
+    return () => { live = false; };
+  }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ready) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center gap-2 bg-surface text-[13px] text-fg-muted" role="status">
+        <Spinner /> Loading workflows
+      </div>
+    );
+  }
+  return <Designer {...props} session={session} />;
+}
+
 export default function WorkflowStudioPage(props: Props) {
   return (
     <ReactFlowProvider>
-      <Designer {...props} />
+      <StudioGate {...props} />
     </ReactFlowProvider>
   );
 }

@@ -2,7 +2,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import request from "supertest";
 import { bearer, makeHarness, note, SECRET } from "./harness";
-import { noteKey, folderKey } from "../../server/grantStore";
+import { noteKey, folderKey, readOwnerNote } from "../../server/grantStore";
+import { createSharedNoteRouter } from "../../server/sharesRoutes";
+import { createNoteWriteback, markdownFromUpdates } from "../../server/collab/writeback";
+import { MemoryDocStore } from "../../server/collab/docStore";
+import * as Y from "yjs";
+import { getFragment } from "../../src/collab/fragment";
 
 let t0 = Date.parse("2026-06-01T00:00:00Z");
 const clock = { now: () => t0 };
@@ -287,5 +292,75 @@ describe("share links", () => {
       expect(u.status).toBe(201);
     }
     expect(SECRET.length).toBeGreaterThanOrEqual(16);
+  });
+});
+
+describe("shared note content, titles and leaving", () => {
+  const mount = (docs?: MemoryDocStore) =>
+    h.app.use("/api/v2/shares", createSharedNoteRouter({
+      grants: h.platform.grants, access: h.platform.accessChecker, notes: h.noteStore,
+      ...(docs ? { docs, exportMarkdown: markdownFromUpdates } : {}),
+    }));
+  const key = () => noteKey("ann@x.io", "n1");
+  const paraDoc = (t: string) => {
+    const d = new Y.Doc();
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText(t)]);
+    getFragment(d).insert(0, [p]);
+    return d;
+  };
+
+  it("with-me carries the note title and what the share is attached to", async () => {
+    await put("ann@x.io", note("n1", { title: "Roadmap" }));
+    await grantUser("ann@x.io", "note", "n1", "bob@x.io", "Editor");
+    const items = (await call("get", "bob@x.io", "/api/v2/shares/with-me")).body.items;
+    expect(items[0]).toMatchObject({ title: "Roadmap", role: "Editor", sharedVia: { type: "note", key: key() } });
+  });
+
+  it("a grantee reads the owner's current content; strangers get 404", async () => {
+    mount();
+    await put("ann@x.io", note("n1", { title: "Roadmap", content: "# Q3 ship it" }));
+    await grantUser("ann@x.io", "note", "n1", "bob@x.io", "Viewer");
+    const r = await call("get", "bob@x.io", `/api/v2/shares/note/${key()}/content`);
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ role: "Viewer", ownerEmail: "ann@x.io", source: "note", roomId: `note:${key()}` });
+    expect(r.body.note).toMatchObject({ title: "Roadmap", content: "# Q3 ship it" });
+    expect((await call("get", "eve@x.io", `/api/v2/shares/note/${key()}/content`)).status).toBe(404);
+    expect((await call("get", "bob@x.io", "/api/v2/shares/note/not-a-key/content")).status).toBe(404);
+    expect((await call("get", "ann@x.io", `/api/v2/shares/note/${key()}/content`)).body.role).toBe("Owner");
+  });
+
+  it("prefers the live collaborative document when the room has content", async () => {
+    const docs = new MemoryDocStore();
+    mount(docs);
+    await put("ann@x.io", note("n1", { content: "old" }));
+    await grantUser("ann@x.io", "note", "n1", "bob@x.io", "Editor");
+    await docs.append(`note:${key()}`, Y.encodeStateAsUpdate(paraDoc("live text")));
+    const r = await call("get", "bob@x.io", `/api/v2/shares/note/${key()}/content`);
+    expect(r.body).toMatchObject({ source: "live", note: { content: "live text" } });
+  });
+
+  it("a grantee can leave; the owner cannot 'leave' their own note", async () => {
+    await put("ann@x.io", note("n1"));
+    await grantUser("ann@x.io", "note", "n1", "bob@x.io", "Editor");
+    expect((await call("post", "ann@x.io", "/api/v2/shares/with-me/leave", { type: "note", key: key() })).status).toBe(404);
+    expect((await call("post", "bob@x.io", "/api/v2/shares/with-me/leave", { type: "note", key: "bad" })).status).toBe(400);
+    expect((await call("post", "bob@x.io", "/api/v2/shares/with-me/leave", { type: "note", key: key() })).status).toBe(204);
+    expect(await roleOf("bob@x.io", key())).toBeNull();
+    expect((await call("get", "bob@x.io", "/api/v2/shares/with-me")).body.items).toHaveLength(0);
+    expect((await call("post", "bob@x.io", "/api/v2/shares/with-me/leave", { type: "note", key: key() })).status).toBe(404);
+  });
+
+  it("collab write-back persists the shared document to the owner's note, never an empty room", async () => {
+    await put("ann@x.io", note("n1", { content: "old", title: "Keep" }));
+    const wb = createNoteWriteback({ grants: h.platform.grants, notes: h.noteStore, now: clock.now });
+    await wb(`note:${key()}`, new Y.Doc()); // empty, never seeded: no write
+    expect((await readOwnerNote(h.noteStore, "ann@x.io", "n1"))!.content).toBe("old");
+    await wb(`note:${key()}`, paraDoc("edited together"));
+    const n = (await readOwnerNote(h.noteStore, "ann@x.io", "n1"))!;
+    expect(n).toMatchObject({ content: "edited together", title: "Keep", rev: 2, wordCount: 2 });
+    await wb(`note:${key()}`, paraDoc("edited together")); // unchanged: no new revision
+    expect((await readOwnerNote(h.noteStore, "ann@x.io", "n1"))!.rev).toBe(2);
+    await wb("note:../../etc", paraDoc("x")); // malformed rooms are ignored
   });
 });

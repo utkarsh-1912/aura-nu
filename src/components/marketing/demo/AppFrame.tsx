@@ -89,7 +89,7 @@ export function AppFrame({
               {active === "workflows" ? "Workflows / Meeting notes to reminders" : `Meetings / ${SAMPLE.noteTitle}`}
             </span>
             <div className="flex shrink-0 items-center gap-2">
-              <div className="flex -space-x-1.5" aria-label={`${presence.length} people in this note`}>
+              <div className="flex -space-x-1.5" aria-label={`${presence.length} ${presence.length === 1 ? "person" : "people"} in this note`}>
                 {presence.map((p) => (
                   <Avatar key={p} name={p} size={22} className="ring-2 ring-surface" />
                 ))}

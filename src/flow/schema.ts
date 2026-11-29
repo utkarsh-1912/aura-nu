@@ -11,7 +11,7 @@ import type {
   TriggerKind,
   ValidationIssue,
 } from "./types";
-import { FLOW_SCHEMA_VERSION, TOOL_NAMES } from "./types";
+import { FLOW_SCHEMA_VERSION, TOOL_NAMES, isMcpToolRef } from "./types";
 import { checkExpr, checkTemplate } from "./expr";
 import type { AgentDefinition } from "../types";
 
@@ -41,7 +41,8 @@ const MAX_EDGES = 600;
 const MAX_TIMEOUT_MS = 30 * 24 * 3_600_000;
 
 export const WRITE_TOOLS: readonly ToolName[] = ["create_note", "update_note", "tag_note", "move_note", "create_reminder"];
-const isWriteTool = (t: unknown) => WRITE_TOOLS.includes(t as ToolName);
+/** MCP tools are external and opaque: treated as writes for the critic gate (conservative). */
+const isWriteTool = (t: unknown) => WRITE_TOOLS.includes(t as ToolName) || isMcpToolRef(t);
 
 export function defaultPolicy(allowed: readonly ToolName[] = TOOL_NAMES): FlowPolicy {
   return { allowedTools: [...allowed], requireApprovalForUntrusted: true };
@@ -66,7 +67,9 @@ export function validateFlow(input: unknown, opts: { knownTools?: readonly strin
   const issues: ValidationIssue[] = [];
   const err = (path: string, code: string, message: string) => issues.push({ path, code, message, severity: "error" });
   const warn = (path: string, code: string, message: string) => issues.push({ path, code, message, severity: "warning" });
-  const known = new Set<string>(opts.knownTools ?? TOOL_NAMES);
+  const knownSet = new Set<string>(opts.knownTools ?? TOOL_NAMES);
+  // MCP refs are checked for shape here; whether the server is connected is checked at run time.
+  const known = { has: (t: string) => knownSet.has(t) || isMcpToolRef(t) };
 
   if (!isObj(input)) { err("$", "type", "flow must be an object"); return issues; }
   if (input.schemaVersion !== FLOW_SCHEMA_VERSION) err("schemaVersion", "schema_version", `expected schemaVersion ${FLOW_SCHEMA_VERSION}`);
@@ -109,7 +112,8 @@ export function validateFlow(input: unknown, opts: { knownTools?: readonly strin
     const m = checkTemplate(v);
     if (m) err(path, "template_syntax", m);
   };
-  const checkToolRef = (path: string, t: unknown) => {
+  const checkToolRef = (path: string, t: unknown, allowMcp = false) => {
+    if (!allowMcp && isMcpToolRef(t)) return err(path, "mcp_not_supported", `MCP tools can only be used on action nodes`);
     if (typeof t !== "string" || !known.has(t)) return err(path, "unknown_tool", `unknown tool '${String(t)}'`);
     if (!allowed.has(t)) err(path, "tool_not_allowed", `tool '${t}' is not in policy.allowedTools`);
   };
@@ -139,7 +143,7 @@ export function validateFlow(input: unknown, opts: { knownTools?: readonly strin
         if (!TRIGGER_KINDS.includes(raw.kind as TriggerKind)) err(`${p}.kind`, "trigger_kind", `kind must be one of ${TRIGGER_KINDS.join(", ")}`);
         break;
       case "action": {
-        checkToolRef(`${p}.tool`, raw.tool);
+        checkToolRef(`${p}.tool`, raw.tool, true);
         if (!isObj(raw.args)) err(`${p}.args`, "type", "args must be an object");
         else walkArgs(`${p}.args`, raw.args);
         break;

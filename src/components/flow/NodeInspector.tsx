@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Trash2, XCircle, AlertTriangle } from "lucide-react";
-import type { FlowNode, ToolName, ValidationIssue, AgentMode, AiTask, TriggerKind } from "../../flow/types";
-import { TOOL_NAMES } from "../../flow/types";
+import type { ActionToolName, FlowNode, ValidationIssue, AgentMode, AiTask, TriggerKind } from "../../flow/types";
+import { TOOL_NAMES, isMcpToolRef } from "../../flow/types";
 import { NODE_META } from "./FlowNodeView";
 import { Button, Field, Input, Select, Textarea, cn } from "../../ui";
 
@@ -13,7 +13,9 @@ interface Props {
   node: FlowNode;
   issues: ValidationIssue[];
   dark?: boolean;
-  allowedTools: ToolName[];
+  allowedTools: ActionToolName[];
+  /** Tools from connected MCP servers (`mcp:<server>/<tool>`), offered on action nodes. */
+  mcpTools?: { ref: string; label: string }[];
   onChange: (n: FlowNode) => void;
   onDelete: () => void;
 }
@@ -41,7 +43,7 @@ function JsonField({ label, value, onCommit }: { label: string; value: unknown; 
   );
 }
 
-export default function NodeInspector({ node, issues, allowedTools, onChange, onDelete }: Props) {
+export default function NodeInspector({ node, issues, allowedTools, mcpTools = [], onChange, onDelete }: Props) {
   const set = (patch: Record<string, unknown>) => onChange({ ...node, ...patch } as FlowNode);
   const meta = NODE_META[node.type];
   return (
@@ -83,7 +85,15 @@ export default function NodeInspector({ node, issues, allowedTools, onChange, on
           <Field label="Tool">
             {(p) => (
               <Select {...p} value={node.tool} onChange={(e) => set({ tool: e.target.value })}>
-                {TOOL_NAMES.map((t) => <option key={t} value={t}>{t}{allowedTools.includes(t) ? "" : " (not allowed)"}</option>)}
+                <optgroup label="Workspace">
+                  {TOOL_NAMES.map((t) => <option key={t} value={t}>{t}{allowedTools.includes(t) ? "" : " (not allowed)"}</option>)}
+                </optgroup>
+                {(mcpTools.length > 0 || isMcpToolRef(node.tool)) && (
+                  <optgroup label="MCP servers (approval by default)">
+                    {mcpTools.map((t) => <option key={t.ref} value={t.ref}>{t.label}{allowedTools.includes(t.ref as ActionToolName) ? "" : " (not allowed)"}</option>)}
+                    {isMcpToolRef(node.tool) && !mcpTools.some((t) => t.ref === node.tool) && <option value={node.tool}>{node.tool} (not connected)</option>}
+                  </optgroup>
+                )}
               </Select>
             )}
           </Field>

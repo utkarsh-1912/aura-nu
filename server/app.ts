@@ -13,6 +13,7 @@ import { createAiRouter } from "./ai/router";
 import { AiRouter } from "../src/ai/router";
 import type { AiPolicy, AiProvider } from "../src/ai/types";
 import { createPlatform } from "./platform";
+import { createPreferencesRouter, createPreferencesStore } from "./preferences";
 import { parseDefaultPolicy } from "./aiPolicy";
 import type { OrgDirectory } from "./tenancy";
 import { createCollectionFactory } from "./persist";
@@ -169,6 +170,11 @@ export function createApp(o: AppOptions) {
     captureException(err, msg, log);
     res.status(500).json({ error: msg });
   };
+  // Account-synced preferences (onboarding, Aura mode, theme, flags, smart folders). Behind the /api auth middleware.
+  app.use("/api/me", createPreferencesRouter({
+    store: createPreferencesStore({ dataDir: path.join(o.dataDir, "platform"), mongo: mongoColl }),
+  }));
+
   // GET /api/me/orgs: the caller's memberships, straight from the membership store (no inference from /api/usage).
   const listMyOrgs = o.myOrgs ?? (async (email: string): Promise<MyOrg[]> => {
     const ms: any[] = await m.OrgMember.find({ email: email.toLowerCase() }, { orgId: 1, orgRole: 1 }).lean();

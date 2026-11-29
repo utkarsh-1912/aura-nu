@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { THEME_EVENT, setThemePreference } from "./ui/theme";
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import PwaShell from "./features/pwa/PwaShell";
 import { captureLaunchIntent } from "./features/pwa/launch";
@@ -70,13 +71,21 @@ function useThemeController() {
     document.documentElement.classList.toggle("dark", activeTheme === "dark");
   }, [activeTheme]);
 
+  // Keep React state in step with changes made elsewhere (account preference sync, other tabs).
+  useEffect(() => {
+    const onTheme = (e: Event) => {
+      const t = (e as CustomEvent<ThemePref>).detail;
+      if (t === "light" || t === "dark" || t === "system") setThemeState(t);
+    };
+    const onStorage = (e: StorageEvent) => { if (e.key === "theme") setThemeState(readThemePref()); };
+    window.addEventListener(THEME_EVENT, onTheme);
+    window.addEventListener("storage", onStorage);
+    return () => { window.removeEventListener(THEME_EVENT, onTheme); window.removeEventListener("storage", onStorage); };
+  }, []);
+
   const setTheme = useCallback((t: ThemePref) => {
     setThemeState(t);
-    try {
-      localStorage.setItem("theme", t);
-    } catch {
-      /* storage unavailable */
-    }
+    setThemePreference(t); // persists, applies and notifies the account sync immediately
   }, []);
 
   return { theme, activeTheme, setTheme };

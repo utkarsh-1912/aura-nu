@@ -4,9 +4,12 @@ import {
   type ChainNode, type ShareRole,
 } from "../src/core/acl";
 import { getUserEmail } from "./auth";
+import type { AccessChecker } from "./collab/server";
+import type { DocStore } from "./collab/docStore";
+import type { NoteStore } from "./noteStore";
 import { nodeShareCrypto } from "./collab/crypto";
 import {
-  GrantStore, KEY_RE, docIdOf, folderKey, newId, noteKey, roomOf,
+  GrantStore, KEY_RE, docIdOf, folderKey, newId, noteKey, readOwnerNote, roomOf,
   type ResourceDoc, type StoredGrant,
 } from "./grantStore";
 
@@ -117,10 +120,15 @@ export function createSharesRouter(deps: SharesDeps): Router {
       const items: Array<Record<string, unknown>> = [];
       const seen = new Set<string>();
       const groupIds = await deps.loadGroups(caller);
-      const addNote = (key: string, doc: ResourceDoc, role: ShareRole, expiresAt: number | null) => {
+      const addNote = (key: string, doc: ResourceDoc, role: ShareRole, expiresAt: number | null, via: { type: "note" | "folder"; key: string; name?: string }) => {
         if (seen.has(key)) return;
         seen.add(key);
-        items.push({ type: "note", key, roomId: roomOf(key), ownerEmail: doc.ownerEmail, role, expiresAt });
+        items.push({
+          type: "note", key, roomId: roomOf(key), ownerEmail: doc.ownerEmail, role, expiresAt,
+          title: typeof doc.title === "string" ? doc.title : null,
+          // What the caller's grant is attached to; POST /with-me/leave takes exactly this.
+          sharedVia: via,
+        });
       };
       for (const { id, value: doc } of await g.sharedWith(caller)) {
         if (doc.deleted || items.length >= 500) continue;
@@ -133,17 +141,38 @@ export function createSharesRouter(deps: SharesDeps): Router {
         const mine = doc.grants.filter((x) => x.principal.type === "user" && x.principal.email.toLowerCase() === caller);
         const exp = mine.length ? Math.max(...mine.map((x) => x.expiresAt ?? Infinity)) : null;
         const expiresAt = exp === null || exp === Infinity ? null : exp;
-        if (type === "note") addNote(key, doc, role, expiresAt);
+        if (type === "note") addNote(key, doc, role, expiresAt, { type: "note", key });
         else if (doc.folder) {
           for (const n of await g.notesInFolder(doc.ownerEmail, doc.folder)) {
             if (items.length >= 500) break;
             const nk = n.id.slice(n.id.indexOf(":") + 1);
             const nRole = resolveRole(g.chainFor(nk, n.value), await g.loadGrants(g.chainFor(nk, n.value)), { email: caller, groupIds }, t);
-            if (nRole) addNote(nk, n.value, nRole, expiresAt);
+            if (nRole) addNote(nk, n.value, nRole, expiresAt, { type: "folder", key, name: doc.folder });
           }
         }
       }
       res.json({ items });
+    } catch (e) {
+      fail(res, e);
+    }
+  });
+
+  /** A grantee leaves a share: removes every direct user grant the caller holds on that resource. */
+  r.post("/with-me/leave", async (req, res) => {
+    try {
+      const caller = getUserEmail(req);
+      const body = isObj(req.body) ? req.body : {};
+      const type = body.type;
+      const key = body.key;
+      if ((type !== "note" && type !== "folder") || typeof key !== "string" || !KEY_RE.test(key)) {
+        return void res.status(400).json({ error: "type (note|folder) and key required" });
+      }
+      const doc = await g.getDoc(type, key);
+      if (!doc || doc.deleted || doc.ownerEmail === caller) return void res.status(404).json({ error: "Not found" });
+      const removed = await g.removeUserGrants(type, key, caller);
+      if (!removed) return void res.status(404).json({ error: "Not found" });
+      deps.audit?.(caller, "share.leave", docIdOf(type, key), { removed });
+      res.status(204).end();
     } catch (e) {
       fail(res, e);
     }
@@ -299,5 +328,78 @@ export function createSharesRouter(deps: SharesDeps): Router {
     }
   });
 
+  return r;
+}
+
+export interface SharedNoteDeps {
+  grants: GrantStore;
+  /** Grant-store backed checker (platform.accessChecker): the same authority the collab socket uses. */
+  access: AccessChecker;
+  /** The RAW v2 note store (owner notes are read from it; never written here). */
+  notes: NoteStore;
+  /** Optional collab doc store: when the room has shared state, the live document is returned instead. */
+  docs?: DocStore;
+  /** Exports a Y.Doc to Markdown (src/collab/markdown.ts#exportMarkdown); injected so this module stays light. */
+  exportMarkdown?: (updates: Uint8Array[]) => Promise<string | null>;
+}
+
+/**
+ * GET /note/:key/content -> the current content of a note shared with the caller (any role that can read).
+ * Mount at /api/v2/shares behind requireAuth (the lead mounts it next to the v2 sync router, because it
+ * needs the note store). Same 404 for "missing" and "no access" so keys cannot be probed.
+ */
+export function createSharedNoteRouter(deps: SharedNoteDeps): Router {
+  const r = Router();
+  r.get("/note/:key/content", async (req, res) => {
+    try {
+      const caller = getUserEmail(req);
+      if (!caller) return void res.status(401).json({ error: "Authentication required" });
+      const key = req.params.key;
+      if (!KEY_RE.test(key)) return void res.status(404).json({ error: "Not found" });
+      const room = roomOf(key);
+      let role: ShareRole | null = null;
+      try {
+        role = await deps.access.getRole(caller, room);
+      } catch {
+        role = null; // fail closed
+      }
+      if (!role) return void res.status(404).json({ error: "Not found" });
+      const doc = await deps.grants.getDoc("note", key);
+      if (!doc || doc.deleted || !doc.noteId) return void res.status(404).json({ error: "Not found" });
+      const note = await readOwnerNote(deps.notes, doc.ownerEmail, doc.noteId);
+      if (!note) return void res.status(404).json({ error: "Not found" });
+
+      let content = typeof note.content === "string" ? note.content : "";
+      let source: "note" | "live" = "note";
+      if (deps.docs && deps.exportMarkdown) {
+        try {
+          const updates = await deps.docs.load(room);
+          if (updates.length) {
+            const md = await deps.exportMarkdown(updates);
+            if (md !== null) {
+              content = md;
+              source = "live";
+            }
+          }
+        } catch (e) {
+          console.error("shares: live export failed", e); // fall back to the stored note
+        }
+      }
+      res.setHeader("Cache-Control", "private, no-store");
+      res.json({
+        key, roomId: room, role, ownerEmail: doc.ownerEmail, source,
+        note: {
+          title: typeof note.title === "string" ? note.title : "",
+          content,
+          tags: Array.isArray(note.tags) ? note.tags : [],
+          updatedAt: note.updatedAt ?? null,
+          wordCount: typeof note.wordCount === "number" ? note.wordCount : null,
+        },
+      });
+    } catch (e) {
+      console.error("shares:", e);
+      res.status(500).json({ error: "Could not load the shared note" });
+    }
+  });
   return r;
 }

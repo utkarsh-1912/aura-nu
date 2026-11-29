@@ -1,19 +1,23 @@
 /**
  * AuraEditor: TipTap v3 rich-text editor with Markdown as the storage format.
- *
- * STATUS: written against TipTap 3.35 APIs but NOT wired into the app and NOT
- * run in a browser/jsdom by the author (no component tests exist). The Markdown
- * conversion it depends on (src/core/markdown.ts) IS unit-tested.
+ * Mounted by src/features/editor/NoteBodyEditor.tsx (the default note editor; flag `aura-flag-tiptap-editor`).
  *
  * - value: Markdown. onChange(markdown) fires (debounced) on user edits only.
  * - [[wikilinks]] / ![[embeds]] are Link marks carrying data-wikilink attrs; clicking
  *   one calls onWikiLinkClick(target, heading) instead of navigating.
  * - Typing `[[query` calls onWikiSuggest({query, from, to, coords}); call
  *   ref.insertWikiLink(range, title) to complete it. onWikiSuggest(null) = dismissed.
+ * - Typing `/query` at a block start (or after a space) calls onSlash({query, from, to, coords}).
+ * - Find / replace lives in ./findReplaceExtension (commands setFindQuery, findStep, replaceCurrent, ...).
+ * - Collaboration: pass `extraExtensions` (e.g. Collaboration + CollaborationCaret) and `collaborating`.
+ *   StarterKit's undo/redo is then disabled (Yjs provides its own) and `value` only seeds an empty doc.
+ *   The parent must remount (key) the editor when switching between solo and collaborative mode.
+ * - Underline is disabled on purpose: Markdown has no underline, so it would be lost on save.
  * - Content in/out is sanitised by markdownToHtml / htmlToMarkdown.
  */
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import { Extension, type AnyExtension } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
@@ -22,8 +26,11 @@ import { TaskList } from "@tiptap/extension-task-list";
 import { TaskItem } from "@tiptap/extension-task-item";
 import { Table, TableRow, TableCell, TableHeader } from "@tiptap/extension-table";
 import { markdownToHtml, htmlToMarkdown } from "../core/markdown";
+import { detectSlashTrigger } from "../features/editor/slashCommands";
+import { FindReplace } from "./findReplaceExtension";
 
 export interface WikiSuggestState { query: string; from: number; to: number; coords: { left: number; top: number; bottom: number } }
+export type SlashState = WikiSuggestState;
 
 export interface AuraEditorProps {
   value: string;
@@ -34,6 +41,15 @@ export interface AuraEditorProps {
   className?: string;
   onWikiLinkClick?: (target: string, heading?: string) => void;
   onWikiSuggest?: (state: WikiSuggestState | null) => void;
+  onSlash?: (state: SlashState | null) => void;
+  /** Mod-K pressed inside the editor (open the link UI). */
+  onLinkShortcut?: () => void;
+  /** Called with the editor once it exists (and with null on teardown). */
+  onReady?: (editor: Editor | null) => void;
+  /** Extra TipTap extensions (collaboration). Read once at mount. */
+  extraExtensions?: AnyExtension[];
+  /** True when extraExtensions provide collaborative editing (disables local undo history). */
+  collaborating?: boolean;
 }
 export interface AuraEditorHandle {
   editor: Editor | null;
@@ -61,16 +77,26 @@ const WikiLink = Link.extend({
 }).configure({ openOnClick: false, autolink: true, protocols: ["mailto", "tel"] });
 
 export const AuraEditor = forwardRef<AuraEditorHandle, AuraEditorProps>(function AuraEditor(props, ref) {
-  const { value, onChange, readOnly = false, placeholder = "Start writing…", debounceMs = 250, className } = props;
+  const { value, onChange, readOnly = false, placeholder = "Start writing, or type / for blocks", debounceMs = 250, className } = props;
   const lastEmitted = useRef<string>(value);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cb = useRef(props);
   cb.current = props;
+  const collaborating = !!props.collaborating;
 
-  const editor = useEditor({
-    extensions: [
+  // Extensions are fixed for the editor's lifetime (the parent remounts to change mode).
+  const extensions = useMemo<AnyExtension[]>(() => {
+    const Shortcuts = Extension.create({
+      name: "auraShortcuts",
+      addKeyboardShortcuts() {
+        return {
+          "Mod-k": () => { cb.current.onLinkShortcut?.(); return !!cb.current.onLinkShortcut; },
+        };
+      },
+    });
+    return [
       // StarterKit v3 already bundles Link; disable it so our WikiLink replaces it.
-      StarterKit.configure({ link: false }),
+      StarterKit.configure(collaborating ? { link: false, underline: false, undoRedo: false } : { link: false, underline: false }),
       WikiLink,
       Image.configure({ inline: false, allowBase64: true }),
       Placeholder.configure({ placeholder }),
@@ -78,11 +104,20 @@ export const AuraEditor = forwardRef<AuraEditorHandle, AuraEditorProps>(function
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: false }),
       TableRow, TableHeader, TableCell,
-    ],
-    content: markdownToHtml(value),
+      FindReplace,
+      Shortcuts,
+      ...(props.extraExtensions ?? []),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const editor = useEditor({
+    extensions,
+    // In collaborative mode the Yjs document is the source of truth; NoteBodyEditor seeds it if empty.
+    content: collaborating ? undefined : markdownToHtml(value),
     editable: !readOnly,
     editorProps: {
-      attributes: { class: className ?? "aura-editor prose max-w-none focus:outline-none" },
+      attributes: { class: className ?? "aura-editor prose max-w-none focus:outline-none", "aria-label": "Note body", role: "textbox", "aria-multiline": "true" },
       handleDOMEvents: {
         click: (_view, ev) => {
           const a = (ev.target as HTMLElement | null)?.closest?.("a[data-wikilink]") as HTMLElement | null;
@@ -101,23 +136,29 @@ export const AuraEditor = forwardRef<AuraEditorHandle, AuraEditorProps>(function
         cb.current.onChange?.(md);
       }, debounceMs);
     },
-    onSelectionUpdate: ({ editor: ed }) => reportSuggest(ed, cb.current.onWikiSuggest),
+    onSelectionUpdate: ({ editor: ed }) => reportTriggers(ed, cb.current),
   });
 
-  // Also check for a [[ trigger after content updates (typing doesn't always move selection events first).
+  // Also check triggers after content updates (typing doesn't always move selection events first).
   useEffect(() => {
     if (!editor) return;
-    const h = () => reportSuggest(editor, cb.current.onWikiSuggest);
+    const h = () => reportTriggers(editor, cb.current);
     editor.on("update", h);
     return () => { editor.off("update", h); };
   }, [editor]);
 
-  // External value changes (e.g. switching notes, sync) -> replace content without echoing onChange.
   useEffect(() => {
-    if (!editor || value === lastEmitted.current) return;
+    cb.current.onReady?.(editor ?? null);
+    return () => { cb.current.onReady?.(null); };
+  }, [editor]);
+
+  // External value changes (e.g. switching notes, sync, version restore) -> replace content without
+  // echoing onChange. Skipped while collaborating: remote edits arrive through Yjs, not `value`.
+  useEffect(() => {
+    if (!editor || collaborating || value === lastEmitted.current) return;
     lastEmitted.current = value;
     editor.commands.setContent(markdownToHtml(value), { emitUpdate: false });
-  }, [value, editor]);
+  }, [value, editor, collaborating]);
 
   useEffect(() => { editor?.setEditable(!readOnly); }, [readOnly, editor]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
@@ -136,19 +177,31 @@ export const AuraEditor = forwardRef<AuraEditorHandle, AuraEditorProps>(function
   return <EditorContent editor={editor} />;
 });
 
-function reportSuggest(ed: Editor, fn?: (s: WikiSuggestState | null) => void) {
-  if (!fn) return;
+function reportTriggers(ed: Editor, p: Pick<AuraEditorProps, "onWikiSuggest" | "onSlash">) {
+  if (!p.onWikiSuggest && !p.onSlash) return;
   const { from, empty } = ed.state.selection;
-  if (!empty) return fn(null);
+  const none = () => { p.onWikiSuggest?.(null); p.onSlash?.(null); };
+  if (!empty) return none();
   const $from = ed.state.doc.resolve(from);
+  if ($from.parent.type.spec.code) return none();
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "￼");
-  const m = /\[\[([^\]\n]{0,80})$/.exec(before);
-  if (!m) return fn(null);
-  try {
+  const coords = () => {
     const c = ed.view.coordsAtPos(from);
-    fn({ query: m[1], from: from - m[0].length, to: from, coords: { left: c.left, top: c.top, bottom: c.bottom } });
+    return { left: c.left, top: c.top, bottom: c.bottom };
+  };
+  try {
+    const wiki = /\[\[([^\]\n]{0,80})$/.exec(before);
+    if (wiki) {
+      p.onSlash?.(null);
+      p.onWikiSuggest?.({ query: wiki[1], from: from - wiki[0].length, to: from, coords: coords() });
+      return;
+    }
+    p.onWikiSuggest?.(null);
+    const slash = p.onSlash ? detectSlashTrigger(before) : null;
+    if (slash) p.onSlash?.({ query: slash.query, from: from - (before.length - slash.offset), to: from, coords: coords() });
+    else p.onSlash?.(null);
   } catch {
-    fn(null);
+    none();
   }
 }
 
