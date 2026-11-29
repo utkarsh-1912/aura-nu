@@ -1,5 +1,5 @@
 import React from "react";
-import LegalLayout from "./LegalLayout";
+import LegalLayout, { REVISION_NOTICE } from "./LegalLayout";
 import { usePageMeta } from "../../../components/marketing/usePageMeta";
 
 const strong = "font-medium text-fg";
@@ -67,6 +67,7 @@ export default function PrivacyPage() {
   usePageMeta({ title: "Privacy policy", description: "How Aura collects, protects and processes your data.", path: "/privacy" });
   return (
     <LegalLayout
+      notice={REVISION_NOTICE}
       title="Privacy Policy"
       updated="July 6, 2026"
       intro={

@@ -1,7 +1,7 @@
 import React, { lazy } from "react";
 import { ArrowRight } from "lucide-react";
 import { Container, Deferred, Eyebrow, LinkButton } from "../../components/marketing/primitives";
-import ProductPreview from "../../components/marketing/ProductPreview";
+import { ProductShot } from "../../components/marketing/mockups";
 import { usePageMeta } from "../../components/marketing/usePageMeta";
 
 const HomeSections = lazy(() => import("../../components/marketing/HomeSections"));
@@ -10,34 +10,35 @@ export default function HomePage() {
   usePageMeta({
     title: "Aura",
     description:
-      "Aura is an open, local-first notes and workflow platform for teams. Markdown notes that work offline, workflows with approvals, and AI only from the model you choose.",
+      "Aura is an open, local-first notes and workflow platform for teams. Markdown notes that work offline, a board of every folder, workflows with approvals, and AI only from the model you choose.",
     path: "/",
   });
   return (
     <>
-      <section className="pt-14 pb-16 sm:pt-24 sm:pb-20">
+      <section className="pt-12 pb-14 sm:pt-20 sm:pb-20">
         <Container>
-          <div className="max-w-3xl space-y-5">
+          <div className="mx-auto flex max-w-3xl flex-col items-center gap-5 text-center">
             <Eyebrow>Notes and workflows for teams</Eyebrow>
-            <h1 className="text-balance text-[34px] font-semibold leading-[1.1] tracking-tight text-fg sm:text-[52px]">
+            <h1 className="text-balance text-[34px] font-semibold leading-[1.08] tracking-tight text-fg sm:text-[56px]">
               Your team's notes, open and local-first. AI only if you want it.
             </h1>
-            <p className="max-w-2xl text-[16px] leading-relaxed text-fg-muted sm:text-[18px]">
-              Aura keeps notes in plain Markdown, works offline, and turns meetings into assigned, approved work with
-              workflows. Connect your own AI model, or none at all.
+            <p className="max-w-2xl text-pretty text-[16px] leading-relaxed text-fg-muted sm:text-[18px]">
+              Plain Markdown that works offline, a board of every folder at a glance, workflows that turn meetings into
+              approved work, and an AI panel that uses the model your workspace allows, or none at all.
             </p>
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               <LinkButton to="/register" variant="primary">Start free</LinkButton>
               <LinkButton to="/demo">
-                See the demo <ArrowRight size={14} />
+                See the demo <ArrowRight size={14} aria-hidden />
               </LinkButton>
             </div>
-            <p className="text-[12px] text-fg-subtle">Free personal plan. No card required. The demo needs no account.</p>
+            <p className="text-[12.5px] text-fg-muted">Free personal plan. No card required. The demo needs no account.</p>
           </div>
-          <ProductPreview className="mt-14" />
+          <ProductShot className="mt-12 sm:mt-16" />
+          <p className="mt-3 text-center text-[12px] text-fg-muted">Illustration of the Aura workspace with sample notes.</p>
         </Container>
       </section>
-      <Deferred minHeight={1400}>
+      <Deferred minHeight={2400}>
         <HomeSections />
       </Deferred>
     </>

@@ -1,6 +1,6 @@
 import React from "react";
-import { CloudOff, FileText, Folder, Search, Workflow } from "lucide-react";
-import { Avatar, Kbd, Logo, cn } from "../../../ui";
+import { ChevronDown, CloudOff, FileText, Folder, PanelLeft, PanelRight, Search, Workflow } from "lucide-react";
+import { Avatar, Kbd, cn } from "../../../ui";
 import { SAMPLE } from "./script";
 
 export type SyncState = "saved" | "offline" | "syncing" | "synced";
@@ -37,9 +37,25 @@ function SyncPill({ state, pending }: { state: SyncState; pending: number }) {
   );
 }
 
+function TreeRow({ icon, label, depth = 0, selected, chevron }: { icon: React.ReactNode; label: string; depth?: number; selected?: boolean; chevron?: boolean }) {
+  return (
+    <div
+      className={cn("flex h-8 items-center gap-2 rounded-lg pr-2 text-[12.5px]", selected ? "bg-nav-selected font-medium text-nav-selected-fg" : "text-nav-fg")}
+      style={{ paddingLeft: 8 + depth * 14 }}
+    >
+      {chevron !== undefined && <ChevronDown size={12} className="shrink-0 text-nav-muted" aria-hidden />}
+      {icon}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+    </div>
+  );
+}
+
+const PANEL = "min-h-0 overflow-hidden rounded-2xl border border-line bg-panel shadow-panel";
+
 /**
- * Token-built replica of the Aura workspace chrome: sidebar, note list, editor and an optional side panel.
- * Purely presentational; the scene decides what is inside.
+ * Token-built replica of the Aura workspace in its floating-panel look: canvas, tree sidebar, main panel
+ * and an optional right panel (the AI chat panel, run panel or share panel). Purely presentational;
+ * the scene decides what is inside.
  */
 export function AppFrame({
   children,
@@ -57,51 +73,58 @@ export function AppFrame({
   active?: "note" | "workflows";
 }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-line bg-surface shadow-pop">
-      <div className="flex h-9 items-center gap-1.5 border-b border-line bg-sidebar px-3">
-        <span className="h-2.5 w-2.5 rounded-full bg-line-strong" aria-hidden />
-        <span className="h-2.5 w-2.5 rounded-full bg-line-strong" aria-hidden />
-        <span className="h-2.5 w-2.5 rounded-full bg-line-strong" aria-hidden />
-        <span className="ml-3 truncate text-[11px] font-medium text-fg-subtle">Sample walkthrough · no account, nothing saved</span>
+    <div className="rounded-[28px] border border-line bg-canvas p-2 shadow-pop sm:p-2.5">
+      <div className="flex h-7 items-center px-2 pb-1">
+        <span className="truncate text-[11.5px] font-medium text-fg-muted">Sample walkthrough · no account, nothing saved</span>
       </div>
-      <div className="grid h-[460px] grid-cols-1 md:grid-cols-[168px_1fr]">
-        <aside className="hidden flex-col gap-0.5 border-r border-line bg-sidebar p-2 md:flex" aria-label="Sample sidebar">
-          <div className="mb-2 px-1.5 py-1"><Logo size={18} /></div>
-          <div className="mb-1 truncate px-2 text-[11px] text-fg-subtle">{SAMPLE.workspace}</div>
-          <div className="flex h-7 items-center gap-2 rounded-md bg-hover px-2 text-[12px] text-fg-subtle">
-            <Search size={12} aria-hidden /> Search <Kbd className="ml-auto">K</Kbd>
+      <div className="flex h-[460px] gap-2 sm:gap-2.5">
+        <aside className={cn(PANEL, "hidden w-[196px] shrink-0 flex-col gap-0.5 bg-nav p-2.5 md:flex")} aria-label="Sample sidebar">
+          <div className="mb-1 flex h-7 items-center justify-end px-1.5">
+            <PanelLeft size={14} className="text-nav-muted" aria-hidden />
           </div>
-          <div className="mt-3 px-2 text-[11px] font-medium text-fg-subtle">Folders</div>
-          {["Meetings", "Projects", "Research"].map((f, i) => (
-            <div key={f} className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-[12px]", i === 0 && active === "note" ? "bg-active text-fg" : "text-fg-muted")}>
-              <Folder size={12} aria-hidden /> {f}
-            </div>
-          ))}
-          <div className="mt-3 px-2 text-[11px] font-medium text-fg-subtle">Automations</div>
-          <div className={cn("flex h-7 items-center gap-2 rounded-md px-2 text-[12px]", active === "workflows" ? "bg-active text-fg" : "text-fg-muted")}>
-            <Workflow size={12} aria-hidden /> Workflows
+          <div className="mb-1 flex h-8 items-center gap-2 rounded-lg px-2 text-[12.5px] text-nav-muted">
+            <Search size={13} aria-hidden /> Search <Kbd className="ml-auto">K</Kbd>
           </div>
+          <p className="mt-2 px-2 pb-1 text-[11px] font-medium text-nav-muted">Workspace</p>
+          <TreeRow
+            chevron
+            icon={<span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] bg-accent text-[9.5px] font-semibold text-accent-fg" aria-hidden>S</span>}
+            label={SAMPLE.workspace}
+          />
+          <TreeRow depth={1} chevron icon={<Folder size={14} className="shrink-0 text-accent" aria-hidden />} label="Meetings" />
+          <TreeRow depth={2} icon={<FileText size={14} className="shrink-0" aria-hidden />} label={SAMPLE.noteTitle} selected={active === "note"} />
+          <TreeRow depth={1} icon={<Folder size={14} className="shrink-0 text-nav-muted" aria-hidden />} label="Projects" />
+          <TreeRow depth={1} icon={<Folder size={14} className="shrink-0 text-nav-muted" aria-hidden />} label="Research" />
+          <p className="mt-3 px-2 pb-1 text-[11px] font-medium text-nav-muted">Automations</p>
+          <TreeRow icon={<Workflow size={14} className="shrink-0" aria-hidden />} label="Workflows" selected={active === "workflows"} />
         </aside>
-        <div className="flex min-w-0 flex-col">
-          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line px-3 sm:px-4">
-            <span className="flex min-w-0 items-center gap-1.5 truncate text-[12px] text-fg-muted">
-              <FileText size={12} aria-hidden className="shrink-0" />
-              {active === "workflows" ? "Workflows / Meeting notes to reminders" : `Meetings / ${SAMPLE.noteTitle}`}
+        <div className={cn(PANEL, "flex min-w-0 flex-1 flex-col")}>
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:px-4">
+            <span className="flex min-w-0 items-center gap-1.5 truncate text-[12.5px] font-medium text-fg">
+              <FileText size={13} aria-hidden className="shrink-0 text-fg-muted" />
+              <span className="truncate">{active === "workflows" ? "Workflows / Meeting notes to reminders" : `Meetings / ${SAMPLE.noteTitle}`}</span>
             </span>
             <div className="flex shrink-0 items-center gap-2">
               <div className="flex -space-x-1.5" aria-label={`${presence.length} ${presence.length === 1 ? "person" : "people"} in this note`}>
                 {presence.map((p) => (
-                  <Avatar key={p} name={p} size={22} className="ring-2 ring-surface" />
+                  <Avatar key={p} name={p} size={22} className="ring-2 ring-panel" />
                 ))}
               </div>
               <SyncPill state={sync} pending={pending} />
             </div>
           </div>
-          <div className={cn("grid min-h-0 flex-1", side ? "grid-cols-1 lg:grid-cols-[1fr_280px]" : "grid-cols-1")}>
-            <div className="min-w-0 overflow-hidden">{children}</div>
-            {side && <div className="hidden min-w-0 overflow-hidden border-l border-line bg-sidebar lg:block">{side}</div>}
-          </div>
+          <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
         </div>
+        {side && (
+          <div className={cn(PANEL, "hidden w-[292px] shrink-0 flex-col lg:flex")}>
+            <div className="flex h-11 shrink-0 items-center gap-2 px-3" aria-hidden>
+              <PanelRight size={13} className="text-fg-muted" />
+              <span className="flex-1" />
+              <span className="inline-flex h-6 items-center rounded-full border border-line px-2 text-[10.5px] text-fg-muted">Clear chat</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">{side}</div>
+          </div>
+        )}
       </div>
     </div>
   );

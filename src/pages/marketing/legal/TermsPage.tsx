@@ -1,5 +1,5 @@
 import React from "react";
-import LegalLayout from "./LegalLayout";
+import LegalLayout, { REVISION_NOTICE } from "./LegalLayout";
 import { usePageMeta } from "../../../components/marketing/usePageMeta";
 
 const SECTIONS = [
@@ -52,6 +52,7 @@ export default function TermsPage() {
   usePageMeta({ title: "Terms of service", description: "The terms that apply when you use Aura.", path: "/terms" });
   return (
     <LegalLayout
+      notice={REVISION_NOTICE}
       title="Terms of Service"
       updated="July 6, 2026"
       intro={

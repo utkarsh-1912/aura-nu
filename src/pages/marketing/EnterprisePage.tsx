@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowLeftRight, ArrowRight, Bot, Building2, ClipboardList, Database, Gauge, Globe, Link2, Server, UserCog, UserMinus, Users } from "lucide-react";
 import { cn } from "../../ui";
-import { CheckList, Container, CtaBand, Eyebrow, LinkButton, PageHero, SectionHeading } from "../../components/marketing/primitives";
+import { CheckList, Container, CtaBand, Eyebrow, LinkButton, PANEL_CLASS, PageHero, Section, SectionHeading } from "../../components/marketing/primitives";
 import { usePageMeta } from "../../components/marketing/usePageMeta";
 
 /* ---------- local building blocks (see docs/handoff/marketing-v2-pages.md) ---------- */
@@ -26,11 +26,12 @@ function BarCard({ tone, icon, title, children, note }: { tone: Tone; icon: Reac
   );
 }
 
+/** Canvas section (the layout paints bg-canvas). */
 function CanvasBand({ id, children, className }: { id?: string; children: React.ReactNode; className?: string }) {
   return (
-    <section id={id} className={cn("scroll-mt-20 bg-canvas py-16 sm:py-20", className)}>
-      <Container>{children}</Container>
-    </section>
+    <Section id={id} className={className}>
+      {children}
+    </Section>
   );
 }
 
@@ -74,7 +75,7 @@ const FLOWS: { from: string; to: string; via: string }[] = [
 
 function ArchitectureDiagram() {
   return (
-    <figure className="rounded-2xl border border-line bg-surface p-4 shadow-panel sm:p-6">
+    <figure className="rounded-2xl border border-line bg-canvas p-4 shadow-panel sm:p-6">
       {/* Desktop: node / edge / node / edge / node grid */}
       <div className="hidden gap-y-4 md:grid md:grid-cols-[1fr_auto_1fr_auto_1fr]">
         <Node
@@ -139,7 +140,7 @@ export default function EnterprisePage() {
       />
 
       <CanvasBand id="admin">
-        <SectionHeading eyebrow="Admin console" title="What organisation admins can do" description="Each control is enforced by the server, not only hidden in the interface." />
+        <SectionHeading eyebrow="Admin console" title="What organisation admins can do" description="Who may use each control is checked by the server, not only hidden in the interface." />
         <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <BarCard tone="accent" icon={<Users size={16} />} title="Members and roles">
             <p>Invite people and assign one of five roles: owner, admin, billing admin, department lead or member.</p>
@@ -177,7 +178,7 @@ export default function EnterprisePage() {
         </div>
       </CanvasBand>
 
-      <section id="deployment" className="scroll-mt-20 py-16 sm:py-20">
+      <section id="deployment" className="scroll-mt-20 bg-surface py-16 sm:py-20">
         <Container>
           <div className="grid gap-10 lg:grid-cols-[0.8fr_1.6fr] lg:items-start">
             <div className="space-y-4">
@@ -202,7 +203,7 @@ export default function EnterprisePage() {
       <CanvasBand id="roadmap">
         <div className="grid gap-10 md:grid-cols-2">
           <SectionHeading title="Not available yet" description="Listed so you can plan. None of these are shipped, and we will not describe them as if they were." />
-          <div className="rounded-2xl border border-line bg-panel p-6 shadow-panel">
+          <div className={cn(PANEL_CLASS, "p-6")}>
             <CheckList
               items={[
                 "Single sign-on configuration (SAML or OIDC).",

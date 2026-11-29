@@ -31,12 +31,12 @@ export default function DemoPlayer() {
       aria-label="Aura product walkthrough"
       tabIndex={0}
       onKeyDown={onKeyDown}
-      className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+      className="rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
     >
-      <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
+      <div className="grid gap-4 lg:grid-cols-[270px_1fr] lg:gap-5">
         {/* Step list */}
-        <nav aria-label="Walkthrough steps" className="order-2 lg:order-1">
-          <ol className="space-y-1">
+        <nav aria-label="Walkthrough steps" className="order-2 self-start rounded-2xl border border-line bg-panel p-2 shadow-panel lg:order-1">
+          <ol className="space-y-0.5">
             {DEMO_STEPS.map((s, i) => {
               const current = i === p.step && !p.finished;
               const done = i < p.step || p.finished;
@@ -46,7 +46,7 @@ export default function DemoPlayer() {
                     onClick={() => p.goTo(i)}
                     aria-current={current ? "step" : undefined}
                     className={cn(
-                      "flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
+                      "flex min-h-11 w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition-colors",
                       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                       current ? "bg-accent-soft" : "hover:bg-hover",
                     )}
@@ -68,7 +68,7 @@ export default function DemoPlayer() {
               );
             })}
           </ol>
-          <p className="mt-4 hidden flex-wrap items-center gap-1.5 px-3 text-[11px] text-fg-subtle lg:flex">
+          <p className="mt-2 hidden flex-wrap items-center gap-1.5 border-t border-line px-3 pb-1 pt-3 text-[11.5px] text-fg-muted lg:flex">
             <Kbd>←</Kbd><Kbd>→</Kbd> step <Kbd>Space</Kbd> play or pause
           </p>
         </nav>
@@ -78,7 +78,7 @@ export default function DemoPlayer() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Badge tone="warning">Sample walkthrough</Badge>
-              <span className="text-[12px] text-fg-subtle tabular-nums">
+              <span className="text-[12.5px] text-fg-muted tabular-nums">
                 Step {p.step + 1} of {DEMO_STEPS.length}
               </span>
             </div>
@@ -103,7 +103,8 @@ export default function DemoPlayer() {
           <div className="relative">
             <Scene beat={p.shownBeat} />
             {p.finished && (
-              <div className="absolute inset-0 flex items-center justify-center rounded-lg bg-surface/95 p-6">
+              <div className="absolute inset-0 flex items-center justify-center rounded-[28px] bg-canvas/95 p-6">
+                <div className="max-w-sm rounded-2xl border border-line bg-panel p-6 shadow-panel">
                 <div className="max-w-sm space-y-4 text-center">
                   <h3 className="text-[20px] font-semibold tracking-tight text-fg">That is the whole loop</h3>
                   <p className="text-[14px] leading-relaxed text-fg-muted">
@@ -113,6 +114,7 @@ export default function DemoPlayer() {
                     <LinkButton to="/register" variant="primary">Create your workspace</LinkButton>
                     <Button size="lg" variant="ghost" onClick={p.restart} leadingIcon={<RotateCcw size={14} />}>Watch again</Button>
                   </div>
+                </div>
                 </div>
               </div>
             )}
@@ -128,7 +130,7 @@ export default function DemoPlayer() {
               {p.finished ? "Walkthrough complete." : step.beats[p.shownBeat]}
             </p>
             {p.reduced && (
-              <p className="text-[12px] text-fg-subtle">Reduced motion is on, so each step is shown complete without animation.</p>
+              <p className="text-[12.5px] text-fg-muted">Reduced motion is on, so each step is shown complete without animation.</p>
             )}
           </div>
         </div>
