@@ -743,7 +743,7 @@ function Sidebar({
     { id: "workflows", label: "Workflow Studio", icon: <Workflow size={14} />, onSelect: () => navigate("/workflows") },
     { id: "org", label: "Organization Hub", icon: <Building2 size={14} />, onSelect: () => navigate("/org/org-aura-main") },
     { id: "admin", label: "Admin console", icon: <Shield size={14} />, onSelect: () => navigate("/org/org-aura-main/admin") },
-    { id: "network", label: "System diagnostics", icon: <Activity size={14} />, onSelect: () => navigate("/network-status") },
+    { id: "network", label: "System diagnostics", icon: <Activity size={14} />, onSelect: () => navigate("/status") },
     ...(onSignOut
       ? ([
           "separator",
