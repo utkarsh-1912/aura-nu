@@ -137,7 +137,7 @@ export default function MarketingLayout({ theme, onSetTheme }: MarketingLayoutPr
             <NavLink to="/login" {...authPrefetchProps("/login")} className={(s) => cn(navLinkClass(s), "whitespace-nowrap max-md:!hidden")}>
               Sign in
             </NavLink>
-            <LinkButton to="/register" variant="primary" size="md" className="whitespace-nowrap max-md:h-10 max-md:px-4">
+            <LinkButton to="/register" variant="primary" size="md" className="whitespace-nowrap max-md:h-10 max-md:px-2">
               <span className="inline">Start free</span>
             </LinkButton>
             <IconButton

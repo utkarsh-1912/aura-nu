@@ -5,7 +5,7 @@
 - Session lives in `src/features/auth/AuthProvider.tsx` (`useAuth()`: `status` loading|anonymous|authenticated|unconfigured, `user`, `refreshUser`, `signOut`). Firebase loads with dynamic `import()`: right away on app/auth paths, when the browser is idle on public pages.
 - Firebase env config is in `src/features/auth/config.ts` (no SDK import). `src/firebase.ts` still exports `auth` / `isFirebaseConfigured` for existing consumers.
 - Access rules are pure functions in `src/features/auth/guards.ts`, tested in `tests/auth-client/guards.test.ts`. They are applied by `<Guard>` (`src/features/auth/Guard.tsx`).
-- Routes (App.tsx): `/login`, `/register`, `/forgot-password`, `/verify-email`, `/onboarding`, `/app` and `/w` (go to the workspace home), `/w/:wsId/*`, `/org/*`, `/design` (dev builds only), then `/*` goes to the lazy `MarketingRouter`. `/network-status`, `/privacy` and `/terms` were removed from App (marketing owns them).
+- Routes (App.tsx): `/login`, `/register`, `/forgot-password`, `/verify-email`, `/onboarding`, `/app` and `/w` (go to the workspace home), `/w/:wsId/*`, `/org/*`, `/design` (dev builds only), then `/*` goes to the lazy `MarketingRouter`. `/status`, `/privacy` and `/terms` were removed from App (marketing owns them).
 - Every route page is `React.lazy`. The loaders are in `src/features/auth/prefetch.ts`.
 - Email+password accounts must verify their email before entering the app. Google sign-in is the default provider. GitHub is opt-in via `VITE_AUTH_PROVIDERS="google,github"`. SSO is omitted because no working SSO exists.
 - `apiFetch` imports Firebase lazily. With no signed-in user it returns a local 401 and makes no network call. `useNoteSync` syncs only when a Firebase user is signed in.
