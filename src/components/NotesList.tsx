@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { Note, Folder } from "../types";
-import { Badge, Button, EmptyState, IconButton, Input, Kbd, Menu, Segmented, Skeleton, cn } from "../ui";
+import { Badge, Button, Dialog, EmptyState, IconButton, Input, Kbd, Menu, Segmented, Skeleton, cn } from "../ui";
 import type { NoteIndexes } from "../features/indexes/useNoteIndexes";
 import { searchNotes } from "../features/search/searchNotes";
 import SnippetText from "../features/search/SnippetText";
@@ -47,6 +47,10 @@ interface NotesListProps {
   onTogglePinNote?: (id: string) => void;
   onToggleFavoriteNote?: (id: string) => void;
   onDeleteNote?: (id: string) => void;
+  /** Trash only: restore a trashed note. */
+  onRestoreNote?: (id: string) => void;
+  /** Trash only: delete a trashed note for good (asks for confirmation first). */
+  onDeletePermanently?: (id: string) => void;
   /** Optional: show skeleton rows while notes are loading. */
   loading?: boolean;
   /** Search + link indexes (features/indexes). When ready, the search box uses the SearchIndex. */
@@ -129,6 +133,8 @@ function NotesList({
   onTogglePinNote,
   onToggleFavoriteNote,
   onDeleteNote,
+  onRestoreNote,
+  onDeletePermanently,
   loading = false,
   indexes,
   smartFolders,
@@ -394,6 +400,7 @@ function NotesList({
     setTimeout(() => document.body.removeChild(preview), 0);
   };
 
+  const [confirmDelete, setConfirmDelete] = useState<Note | null>(null);
   const multiMode = isMultiSelectMode || selectedNoteIds.length > 1;
   const selectedSet = useMemo(() => new Set(selectedNoteIds), [selectedNoteIds]);
 
@@ -463,6 +470,20 @@ function NotesList({
               {note.isLocked && <Lock size={11} aria-label="Locked" />}
             </span>
             <span className="hidden shrink-0 items-center gap-0.5 group-focus-within:flex group-hover:flex">
+              {note.isTrashed ? (
+                <>
+                  {onRestoreNote && (
+                    <IconButton size="sm" label="Restore note" onClick={(e) => { e.stopPropagation(); onRestoreNote(note.id); }} className="!h-6 !w-6">
+                      <RotateCcw size={12} />
+                    </IconButton>
+                  )}
+                  {onDeletePermanently && (
+                    <IconButton size="sm" label="Delete permanently" onClick={(e) => { e.stopPropagation(); setConfirmDelete(note); }} className="!h-6 !w-6 hover:!text-danger">
+                      <Trash2 size={12} />
+                    </IconButton>
+                  )}
+                </>
+              ) : (<>
               {onTogglePinNote && (
                 <IconButton size="sm" label={note.isPinned ? "Unpin note" : "Pin note"} onClick={(e) => { e.stopPropagation(); onTogglePinNote(note.id); }} className={cn("!h-6 !w-6", note.isPinned && "text-accent")}>
                   <Pin size={12} className={note.isPinned ? "fill-current" : ""} />
@@ -478,6 +499,7 @@ function NotesList({
                   <Trash2 size={12} />
                 </IconButton>
               )}
+              </>)}
             </span>
             <span className="shrink-0 text-[11px] tabular-nums text-fg-subtle">{formatNoteDate(note.updatedAt)}</span>
           </div>
@@ -862,6 +884,27 @@ function NotesList({
           </div>
         </div>
       )}
+      <Dialog
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Delete note permanently?"
+        description={confirmDelete ? `"${confirmDelete.title || "Untitled Note"}" will be deleted forever. This cannot be undone.` : undefined}
+        size="sm"
+        footer={
+          <>
+            <Button onClick={() => setConfirmDelete(null)}>Cancel</Button>
+            <Button
+              variant="danger"
+              data-autofocus
+              onClick={() => { if (confirmDelete) onDeletePermanently?.(confirmDelete.id); setConfirmDelete(null); }}
+            >
+              Delete permanently
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-fg-muted">Restore it instead if you might need it later.</p>
+      </Dialog>
     </div>
   );
 }

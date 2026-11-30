@@ -1142,6 +1142,10 @@ export default function WorkspacePage({
 
   const handleDeleteNote = (noteId: string) => {
     const noteToDelete = notes.find(n => n.id === noteId);
+    if (noteToDelete?.isTrashed) {
+      addToast(`"${noteToDelete.title || "Untitled Note"}" is already in Trash. Use Delete permanently to remove it.`, "info");
+      return;
+    }
     const updated = notes.map(n => n.id === noteId ? { ...n, isTrashed: true, status: "Archived" as any, updatedAt: new Date().toISOString() } : n);
     handleUpdateNotesAndSync(updated);
     addToast(noteToDelete ? `"${noteToDelete.title}" moved to trash` : "Note trashed", "error");
@@ -1762,6 +1766,8 @@ export default function WorkspacePage({
     onToggleFavoriteNote: handleToggleFavoriteNote,
     onToggleArchiveNote: handleToggleArchiveNote,
     onDeleteNote: handleDeleteNote,
+    onRestoreNote: handleRestoreNote,
+    onDeletePermanently: handleDeletePermanently,
     onSignOut: () => onSignOut(),
     onSaveSmartFolder: handleSaveSmartFolder,
     onDeleteSmartFolder: handleDeleteSmartFolder,
@@ -1930,6 +1936,8 @@ export default function WorkspacePage({
       onTogglePinNote={h.onTogglePinNote}
       onToggleFavoriteNote={h.onToggleFavoriteNote}
       onDeleteNote={h.onDeleteNote}
+      onRestoreNote={h.onRestoreNote}
+      onDeletePermanently={h.onDeletePermanently}
       loading={notesHydratedFor !== userEmail}
     />
   );

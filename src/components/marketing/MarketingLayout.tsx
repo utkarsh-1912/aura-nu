@@ -130,14 +130,15 @@ export default function MarketingLayout({ theme, onSetTheme }: MarketingLayoutPr
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-1.5">
-            <IconButton label={`Switch to ${nextTheme} theme`} onClick={() => onSetTheme(nextTheme)} className="max-md:!h-10 max-md:!w-10">
+            {/* Desktop only: theme + sign in. On phones both live in the menu so the bar stays one tidy row. */}
+            <IconButton label={`Switch to ${nextTheme} theme`} onClick={() => onSetTheme(nextTheme)} className="max-md:!hidden">
               {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
             </IconButton>
-            <NavLink to="/login" {...authPrefetchProps("/login")} className={(s) => cn(navLinkClass(s), "hidden sm:inline-flex")}>
+            <NavLink to="/login" {...authPrefetchProps("/login")} className={(s) => cn(navLinkClass(s), "whitespace-nowrap max-md:!hidden")}>
               Sign in
             </NavLink>
-            <LinkButton to="/register" variant="primary" size="md" className="hidden sm:inline-flex">
-              Start free
+            <LinkButton to="/register" variant="primary" size="md" className="whitespace-nowrap max-md:h-10 max-md:px-4">
+              <span className="inline">Start free</span>
             </LinkButton>
             <IconButton
               ref={menuButtonRef}
@@ -170,9 +171,22 @@ export default function MarketingLayout({ theme, onSetTheme }: MarketingLayoutPr
                     {n.label}
                   </NavLink>
                 ))}
-                <div className="mt-1.5 grid grid-cols-2 gap-2 border-t border-line p-1 pt-3">
-                  <LinkButton to="/login">Sign in</LinkButton>
-                  <LinkButton to="/register" variant="primary">Start free</LinkButton>
+                <div className="mt-1.5 flex flex-col gap-0.5 border-t border-line pt-2">
+                  <button
+                    type="button"
+                    onClick={() => onSetTheme(nextTheme)}
+                    className="flex h-11 items-center justify-between rounded-lg px-3 text-[15px] font-medium text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+                    {theme === "dark" ? <Sun size={17} aria-hidden className="text-fg-muted" /> : <Moon size={17} aria-hidden className="text-fg-muted" />}
+                  </button>
+                  <NavLink
+                    to="/login"
+                    {...authPrefetchProps("/login")}
+                    className="flex h-11 items-center rounded-lg px-3 text-[15px] font-medium text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    Sign in
+                  </NavLink>
                 </div>
               </nav>
             </Container>

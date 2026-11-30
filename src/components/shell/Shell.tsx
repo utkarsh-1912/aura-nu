@@ -60,7 +60,7 @@ export function Drawer({
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className="relative flex h-full w-[min(18rem,88vw)] flex-col border-r border-nav-line bg-nav text-nav-fg shadow-pop outline-none motion-safe:animate-[drawer-in_160ms_ease-out]"
+        className="relative flex h-full flex-col border-r border-nav-line bg-nav text-nav-fg shadow-pop outline-none motion-safe:animate-[drawer-in_160ms_ease-out]"
       >
         {children}
       </div>
