@@ -29,6 +29,7 @@ export function useNoteSync<T extends { id: string; updatedAt?: string }>({ user
   setNotesRef.current = setNotes;
 
   const [status, setStatus] = useState<SyncStatus>("idle");
+  const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(0);
   const reported = useRef(new Set<string>());
 
@@ -41,6 +42,7 @@ export function useNoteSync<T extends { id: string; updatedAt?: string }>({ user
         getUi: () => notesRef.current,
         setUi: (u) => setNotesRef.current(u),
         onStatus: setStatus,
+        onError: setError,
         onRejected: (items) => {
           for (const it of items) {
             const k = `${it.id}:${it.reason}`;
@@ -75,5 +77,5 @@ export function useNoteSync<T extends { id: string; updatedAt?: string }>({ user
   const syncNow = useCallback(() => (enabled ? controller.syncNow() : Promise.resolve()).then(() => setPending(controller.pendingCount)), [controller, enabled]);
   const resetAndPull = useCallback(() => controller.resetAndPull(), [controller]);
 
-  return { status, pending, syncNow, resetAndPull };
+  return { status, pending, error, syncNow, resetAndPull };
 }

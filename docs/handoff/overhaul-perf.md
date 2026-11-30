@@ -1,5 +1,7 @@
 # Overhaul: performance, build & server (handoff for the lead)
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 Full design and measurements: docs/architecture.md.
 
 ## The lead must do

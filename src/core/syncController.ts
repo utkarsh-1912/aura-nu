@@ -25,6 +25,8 @@ export interface ControllerDeps<T extends { id: string; updatedAt?: string }> {
   getUi: () => T[];
   setUi: (updater: (current: T[]) => T[]) => void;
   onStatus?: (s: SyncStatus) => void;
+  /** Last failure message (e.g. "changes failed: 503 storage_unavailable"); null after a successful cycle. */
+  onError?: (message: string | null) => void;
   onRejected?: (items: { id: string; reason: string }[]) => void;
   onConflictCopies?: (count: number) => void;
 }
@@ -153,6 +155,7 @@ export class SyncController<T extends { id: string; updatedAt?: string }> {
       await this.persist(); // keep queued edits across reloads
       const offline = typeof navigator !== "undefined" && navigator.onLine === false;
       console.warn("[sync] cycle failed:", err?.message ?? err);
+      deps.onError?.(String(err?.message ?? err));
       deps.onStatus?.(offline || err?.name === "TypeError" ? "offline" : "error");
       return false;
     }
@@ -167,6 +170,7 @@ export class SyncController<T extends { id: string; updatedAt?: string }> {
     if (report.rejected.length) deps.onRejected?.(report.rejected);
 
     await this.persist();
+    deps.onError?.(null);
     deps.onStatus?.("idle");
     return this.pendingCount > 0;
   }

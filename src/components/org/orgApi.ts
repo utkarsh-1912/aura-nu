@@ -109,7 +109,7 @@ export function describeError(e: unknown): { title: string; detail: string } {
     if (e.status === 404) return { title: "Not found", detail: "This organisation does not exist or you are not a member of it." };
     if (e.status === 501) return { title: "Not configured", detail: e.message };
     const ref = e.requestId ? ` (request ID ${e.requestId})` : "";
-    if (isOrgStoreUnavailable(e)) return { title: "Organizations need the database configured", detail: `Set MONGODB_URI on the server to enable organizations.${ref}` };
+    if (isOrgStoreUnavailable(e)) return { title: "Organizations need the database configured", detail: `Set DATABASE_URL (Postgres) on the server to enable organizations.${ref}` };
     if (e.status === 503) return { title: "Service unavailable", detail: `${e.message || "Try again shortly."}${ref}` };
     if (e.status >= 500) return { title: `Server error (${e.status})`, detail: `${e.message || "Try again in a moment."}${ref}` };
     return { title: "Request failed", detail: e.message };

@@ -19,7 +19,7 @@ export function canon(v: unknown): string {
   );
 }
 
-/** Normalises any note-shaped object (including legacy/Mongo extras) into a valid, deterministic NoteInput. */
+/** Normalises any note-shaped object (including fields from the legacy store such as _id/__v/userEmail) into a valid, deterministic NoteInput. */
 export function toSyncInput(raw: any): NoteInput {
   const content = str(raw?.content) ?? "";
   const words = content.trim() ? content.trim().split(/\s+/).length : 0;

@@ -22,7 +22,7 @@ const VENDOR_GROUPS: Array<[name: string, test: RegExp]> = [
 ];
 
 /** Server-only packages that must never be bundled into the browser build. */
-const SERVER_ONLY = ['@google/genai', 'mongoose', 'express', '@sentry/node', 'ws', 'jose', 'helmet', 'compression'];
+const SERVER_ONLY = ['@google/genai', 'pg', '@electric-sql/pglite', 'express', '@sentry/node', 'ws', 'jose', 'helmet', 'compression'];
 
 function forbidServerOnly(): PluginOption {
   return {

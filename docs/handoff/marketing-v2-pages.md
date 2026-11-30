@@ -1,5 +1,7 @@
 # Marketing v2: Enterprise, Security, Pricing, Contact, Status, 404, Legal
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 Owner: pages engineer. Files: `src/pages/marketing/{EnterprisePage,SecurityPage,PricingPage,ContactPage,StatusPage,NotFoundPage}.tsx`,
 `src/pages/marketing/legal/**`. All pages use the floating-workspace look (canvas, `PANEL_CLASS` panels, 3px colored top bars).
 

@@ -1,11 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
 import express from "express";
 import request from "supertest";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { isDestructiveSync, mergeNoteFields, validateNoteInput, NoteInput } from "../src/core/sync";
-import { MemoryNoteStore, FileNoteStore } from "../server/noteStore";
+import { MemoryNoteStore, FileNoteStore, createPgNoteStore, type NoteStore } from "../server/noteStore";
+import { createTestPostgres, type SqlClient } from "../server/pg";
 import { createSyncRouter } from "../server/syncRoutes";
 import { requireAuth } from "../server/auth";
 import { requireOrgRole, ORG_ADMINS, ANY_MEMBER } from "../server/orgAccess";
@@ -62,14 +63,25 @@ describe("mergeNoteFields", () => {
   });
 });
 
-describe("NoteStore semantics (memory + file)", () => {
+describe("NoteStore semantics (memory + file + postgres)", () => {
   let dir: string;
+  let sql: SqlClient;
+  beforeAll(async () => { sql = await createTestPostgres(); }, 60_000);
+  afterAll(async () => { await sql?.close(); });
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "aura-store-")); });
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
-  for (const [name, make] of [["memory", () => new MemoryNoteStore()], ["file", () => new FileNoteStore(dir)]] as const) {
+  const makers: Array<[string, () => Promise<NoteStore>]> = [
+    ["memory", async () => new MemoryNoteStore()],
+    ["file", async () => new FileNoteStore(dir)],
+    ["postgres", async () => {
+      await sql.query("TRUNCATE aura_notes, aura_note_counters");
+      return createPgNoteStore(sql);
+    }],
+  ];
+  for (const [name, make] of makers) {
     it(`${name}: create, update with rev, conflict, tombstone, feed`, async () => {
-      const s = make();
+      const s = await make();
       const c = await s.put("u@x.io", note("a"), null);
       expect(c.status).toBe("ok");
       if (c.status !== "ok") return;
@@ -89,7 +101,7 @@ describe("NoteStore semantics (memory + file)", () => {
     });
 
     it(`${name}: users are isolated and concurrent writes serialise`, async () => {
-      const s = make();
+      const s = await make();
       await s.put("a@x.io", note("shared-id"), null);
       expect((await s.changes("b@x.io", 0, 10)).notes).toHaveLength(0);
       const results = await Promise.all(Array.from({ length: 10 }, () => s.put("a@x.io", note("race"), null)));

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { NoteInput, SyncedNote } from "../src/core/sync";
+import type { SqlClient } from "./pg";
 
 export type PutResult =
   | { status: "ok"; note: SyncedNote }
@@ -118,70 +119,70 @@ export class FileNoteStore extends SerializedStore {
   }
 }
 
+/** Thrown inside the write transaction to roll back the seq allocation on a rev conflict. */
+class RevConflict {
+  constructor(readonly current: SyncedNote | null) {}
+}
+
+type PgRow = { id: string; rev: number; seq: string | number; deleted: boolean; data: Partial<NoteInput> | null };
+const row2note = (r: PgRow): SyncedNote => ({ ...(r.data || {}), id: r.id, rev: Number(r.rev), seq: Number(r.seq), deleted: !!r.deleted });
+
 /**
- * MongoDB-backed store. Writes are atomic per note via conditional updates.
- * NOTE: seq is allocated from a per-user counter before the note write commits, so under
- * concurrent writers a lower seq can become visible after a higher one. Clients therefore
- * re-read with a small overlap window (see syncEngine OVERLAP). Not yet exercised against a
- * live MongoDB in CI.
+ * Postgres-backed store (Neon in production) on `aura_notes` + `aura_note_counters`.
+ * Each write is one transaction that first bumps the per-user counter (`INSERT ... ON CONFLICT DO UPDATE
+ * ... RETURNING seq`). That row lock is held until commit, so writes of one user are serialised and commit in
+ * seq order: a reader can never see seq N+1 before seq N. The rev check runs after the lock, so concurrent
+ * creates of the same id resolve to exactly one winner; a conflict rolls back (no seq is consumed).
  */
-export function createMongoNoteStore(mongoose: typeof import("mongoose")): NoteStore {
-  const RowSchema = new mongoose.Schema({
-    userEmail: { type: String, required: true },
-    id: { type: String, required: true },
-    rev: { type: Number, required: true },
-    seq: { type: Number, required: true },
-    deleted: { type: Boolean, default: false },
-    data: mongoose.Schema.Types.Mixed,
-  });
-  RowSchema.index({ userEmail: 1, id: 1 }, { unique: true });
-  RowSchema.index({ userEmail: 1, seq: 1 });
-  const RowModel: any = mongoose.models.NoteV2 || mongoose.model("NoteV2", RowSchema);
-
-  const CounterSchema = new mongoose.Schema({ userEmail: { type: String, unique: true }, seq: Number });
-  const Counter: any = mongoose.models.NoteV2Counter || mongoose.model("NoteV2Counter", CounterSchema);
-
-  const nextSeq = async (email: string): Promise<number> => {
-    const c = await Counter.findOneAndUpdate({ userEmail: email }, { $inc: { seq: 1 } }, { upsert: true, new: true });
-    return c.seq;
-  };
-  const doc2note = (d: any): SyncedNote => ({ ...(d.data || {}), id: d.id, rev: d.rev, seq: d.seq, deleted: !!d.deleted });
-
-  const write = async (email: string, id: string, baseRev: number | null, data: any, deleted: boolean): Promise<PutResult> => {
-    const seq = await nextSeq(email);
-    if (baseRev === null) {
-      try {
-        const d = await RowModel.create({ userEmail: email, id, rev: 1, seq, deleted, data });
-        return { status: "ok", note: doc2note(d) };
-      } catch (err: any) {
-        if (err?.code === 11000) {
-          const cur = await RowModel.findOne({ userEmail: email, id }).lean();
-          return { status: "conflict", current: cur ? doc2note(cur) : null };
-        }
-        throw err;
-      }
+export function createPgNoteStore(sql: SqlClient): NoteStore {
+  const write = async (email: string, id: string, baseRev: number | null, data: Partial<NoteInput>, deleted: boolean): Promise<PutResult> => {
+    try {
+      const note = await sql.tx(async (t) => {
+        const c = await t.query<{ seq: string | number }>(
+          `INSERT INTO aura_note_counters (user_email, seq) VALUES ($1, 1)
+           ON CONFLICT (user_email) DO UPDATE SET seq = aura_note_counters.seq + 1
+           RETURNING seq`,
+          [email],
+        );
+        const seq = Number(c.rows[0].seq);
+        const cur = await t.query<PgRow>(
+          "SELECT id, rev, seq, deleted, data FROM aura_notes WHERE user_email = $1 AND id = $2 FOR UPDATE",
+          [email, id],
+        );
+        const existing = cur.rows[0] ?? null;
+        const curRev = existing ? Number(existing.rev) : null;
+        if (baseRev !== curRev) throw new RevConflict(existing ? row2note(existing) : null);
+        const r = await t.query<PgRow>(
+          `INSERT INTO aura_notes (user_email, id, rev, seq, deleted, data) VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+           ON CONFLICT (user_email, id) DO UPDATE SET rev = EXCLUDED.rev, seq = EXCLUDED.seq, deleted = EXCLUDED.deleted,
+             data = EXCLUDED.data, updated_at = now()
+           RETURNING id, rev, seq, deleted, data`,
+          [email, id, (curRev ?? 0) + 1, seq, deleted, JSON.stringify(data)],
+        );
+        return row2note(r.rows[0]);
+      });
+      return { status: "ok", note };
+    } catch (e) {
+      if (e instanceof RevConflict) return { status: "conflict", current: e.current };
+      throw e;
     }
-    const d = await RowModel.findOneAndUpdate(
-      { userEmail: email, id, rev: baseRev },
-      { $set: { data, deleted, seq }, $inc: { rev: 1 } },
-      { new: true },
-    ).lean();
-    if (d) return { status: "ok", note: doc2note(d) };
-    const cur = await RowModel.findOne({ userEmail: email, id }).lean();
-    return { status: "conflict", current: cur ? doc2note(cur) : null };
   };
 
   return {
     async changes(email, since, limit) {
-      const docs: any[] = await RowModel.find({ userEmail: email, seq: { $gt: since } }).sort({ seq: 1 }).limit(limit + 1).lean();
-      const page = docs.slice(0, limit);
+      const r = await sql.query<PgRow>(
+        "SELECT id, rev, seq, deleted, data FROM aura_notes WHERE user_email = $1 AND seq > $2 ORDER BY seq LIMIT $3",
+        [email, since, limit + 1],
+      );
+      const page = r.rows.slice(0, limit).map(row2note);
       return {
-        notes: page.map(doc2note),
+        notes: page,
         cursor: page.length ? page[page.length - 1].seq : since,
-        hasMore: docs.length > limit,
+        hasMore: r.rows.length > limit,
       };
     },
     put: (email, input, baseRev) => write(email, input.id, baseRev, input, false),
+    // Tombstone keeps only what is needed to propagate the delete; content is dropped.
     remove: (email, id, baseRev) => write(email, id, baseRev, {}, true),
   };
 }

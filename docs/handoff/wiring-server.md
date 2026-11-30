@@ -1,5 +1,7 @@
 # Server wiring (collab, shares, SCIM, metering, AI policy)
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 Code: `server/platform.ts` (composition), `server/persist.ts` (Memory/File/Mongo collections), `server/grantStore.ts`, `server/sharesRoutes.ts`, `server/tenancy.ts`, `server/aiPolicy.ts`, `server/enterprise/scimPersist.ts`. `api/index.ts` only wires them. Tests: `tests/server/*` (94).
 
 ## Env vars

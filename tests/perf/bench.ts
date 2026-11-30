@@ -6,7 +6,7 @@
  * Imports the Express app exported by the entry (VERCEL=1 so it does not bind :3000 or attach collab),
  * listens on an ephemeral port, seeds notes through the real v2 API, then fires a fixed number of
  * requests per endpoint with a fixed concurrency over a keep-alive agent and reports p50/p95/p99.
- * Storage is the dev file backend under a temp dir (MongoDB is not required); auth is the dev header.
+ * Storage is the dev file backend under a temp dir (no Postgres required); auth is the dev header.
  */
 import http from "node:http";
 import zlib from "node:zlib";
@@ -28,7 +28,7 @@ process.env.VERCEL = "1";
 process.env.NODE_ENV = "development";
 process.env.AURA_DATA_DIR = tmp;
 process.env.COLLAB_DATA_DIR = path.join(tmp, "collab");
-process.env.MONGODB_URI = "mongodb://127.0.0.1:1/bench-no-mongo"; // unreachable on purpose: file backend
+process.env.DATABASE_URL = ""; // no database on purpose: dev file backend
 process.env.FIREBASE_PROJECT_ID = "";
 process.env.VITE_FIREBASE_PROJECT_ID = "";
 process.env.AURA_LOG_LEVEL = "silent";
@@ -106,10 +106,10 @@ async function main() {
   const server = http.createServer(app);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as any).port;
-  // Let the (unreachable) Mongo connect attempt settle so every request sees the file backend.
+  // Let the connect attempt settle so every request sees the same backend.
   for (let i = 0; i < 50; i++) {
     const h = await req("GET", "/api/health");
-    if (h.status === 200 && !/"mongoState":2/.test(h.body)) break;
+    if (h.status === 200 && !/"database":"connecting"/.test(h.body)) break;
     await new Promise((r) => setTimeout(r, 200));
   }
   console.log(JSON.stringify({ entry: path.relative(process.cwd(), ENTRY), importMs: +importMs.toFixed(0), N, C, NOTES }));

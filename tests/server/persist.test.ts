@@ -1,9 +1,10 @@
 // @vitest-environment node
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FileCollection, MemoryCollection, MongoCollection, createCollectionFactory, matches, type MongoCollLike } from "../../server/persist";
+import { FileCollection, MemoryCollection, PgCollection, createCollectionFactory } from "../../server/persist";
+import { createTestPostgres, type SqlClient } from "../../server/pg";
 import { GrantStore, noteKey, roomOf, type ResourceDoc } from "../../server/grantStore";
 
 type Doc = { n: number; tag?: string; list?: string[] };
@@ -17,49 +18,16 @@ afterEach(() => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-/** In-memory stand-in for a native Mongo collection (async, with real duplicate-key + _v semantics). */
-class FakeMongo implements MongoCollLike {
-  docs = new Map<string, any>();
-  async findOne(f: any) {
-    await Promise.resolve();
-    const d = this.docs.get(f._id);
-    return d ? structuredClone(d) : null;
-  }
-  find(f: any) {
-    return { toArray: async () => [...this.docs.values()].filter((d) => matches(d, f)).map((d) => structuredClone(d)) };
-  }
-  async insertOne(doc: any) {
-    await Promise.resolve();
-    if (this.docs.has(doc._id)) throw Object.assign(new Error("dup"), { code: 11000 });
-    this.docs.set(doc._id, structuredClone(doc));
-    return {};
-  }
-  async replaceOne(f: any, doc: any, opts: any = {}) {
-    await Promise.resolve();
-    const cur = this.docs.get(f._id);
-    if (!cur || (f._v !== undefined && cur._v !== f._v)) {
-      if (opts.upsert && !cur) {
-        this.docs.set(doc._id, structuredClone(doc));
-        return { matchedCount: 0 };
-      }
-      return { matchedCount: 0 };
-    }
-    this.docs.set(doc._id, structuredClone(doc));
-    return { matchedCount: 1 };
-  }
-  async deleteOne(f: any) {
-    await Promise.resolve();
-    const cur = this.docs.get(f._id);
-    if (!cur || (f._v !== undefined && cur._v !== f._v)) return { deletedCount: 0 };
-    this.docs.delete(f._id);
-    return { deletedCount: 1 };
-  }
-}
+// Real Postgres (PGlite, in-process); each backend instance gets its own collection name.
+let sql: SqlClient;
+let colSeq = 0;
+beforeAll(async () => { sql = await createTestPostgres(); }, 60_000);
+afterAll(async () => { await sql?.close(); });
 
 const backends: Array<[string, () => any]> = [
   ["memory", () => new MemoryCollection<Doc>()],
   ["file", () => new FileCollection<Doc>(tmp())],
-  ["mongo(fake)", () => new MongoCollection<Doc>(new FakeMongo())],
+  ["postgres(pglite)", () => new PgCollection<Doc>(sql, `c${++colSeq}`)],
 ];
 
 describe.each(backends)("DocCollection: %s", { timeout: 30_000 }, (_n, make) => {
@@ -124,16 +92,17 @@ describe("FileCollection durability", () => {
 });
 
 describe("createCollectionFactory", () => {
-  it("uses Mongo when a collection is provided and the file backend otherwise", async () => {
+  it("uses Postgres when a client is provided and the file backend otherwise", async () => {
     const dir = tmp();
-    const mongo = new FakeMongo();
     let active = false;
-    const col = createCollectionFactory({ dataDir: dir, mongo: () => (active ? mongo : null) })<Doc>("things");
+    const col = createCollectionFactory({ dataDir: dir, pg: () => (active ? sql : null) })<Doc>("things");
     await col.set("a", { n: 1 });
-    expect(mongo.docs.size).toBe(0);
+    const inPg = async (id: string) =>
+      (await sql.query("SELECT 1 FROM aura_docs WHERE collection = 'things' AND id = $1", [id])).rows.length > 0;
+    expect(await inPg("a")).toBe(false);
     active = true;
     await col.set("b", { n: 2 });
-    expect(mongo.docs.has("b")).toBe(true);
+    expect(await inPg("b")).toBe(true);
     expect(await col.get("a")).toBeNull(); // documented: switching backends does not migrate data
   });
 });

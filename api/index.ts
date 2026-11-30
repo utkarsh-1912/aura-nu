@@ -9,7 +9,6 @@
 import path from "node:path";
 import http from "node:http";
 import dotenv from "dotenv";
-import mongoose from "mongoose";
 import { createApp } from "../server/app";
 import { connectDb } from "../server/db";
 import { initSentryLazy, logger } from "../server/observability";
@@ -23,13 +22,13 @@ const PORT = Number(process.env.PORT) || 3000;
 
 void initSentryLazy();
 
-if (production && !process.env.MONGODB_URI) {
+if (production && !process.env.DATABASE_URL) {
   // Fail fast and loudly: production has no file-storage fallback.
-  logger.error("FATAL: MONGODB_URI is not set. Production requires MongoDB; refusing to serve with local file storage.");
+  logger.error("FATAL: DATABASE_URL is not set. Production requires Postgres (Neon pooled URL); refusing to serve with local file storage.");
   if (!serverless) process.exit(1); // long-lived host: crash so the orchestrator surfaces it
 }
 
-const db = connectDb({ uri: process.env.MONGODB_URI, production }, mongoose);
+const db = connectDb({ url: process.env.DATABASE_URL, production });
 const dataDir = process.env.AURA_DATA_DIR || path.join(process.cwd(), ".aura-data");
 const { app, startCollab, mountStatic, finalize } = createApp({
   production,
@@ -74,7 +73,7 @@ async function startServer() {
     } catch (error) {
       logger.error("collab close failed", { error });
     }
-    await mongoose.disconnect().catch(() => undefined);
+    await db.close().catch(() => undefined); // ends the Postgres pool
     server.close(() => process.exit(0));
     (server as any).closeAllConnections?.();
   };

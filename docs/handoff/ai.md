@@ -1,5 +1,7 @@
 # Handoff: AI (Phase 3)
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 ## Layout
 - `src/ai/types.ts`, `jsonSchema.ts`, `router.ts` - provider-agnostic types, JSON-schema-subset validator, `AiRouter`.
 - `src/ai/adapters/` - `openaiCompatible.ts` (tested against an in-test HTTP server), `gemini.ts` (server-only; tested only via typecheck, no live call), `localEmbedded.ts` (interface + stub, NOT functional).

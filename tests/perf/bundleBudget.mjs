@@ -7,7 +7,7 @@
  * dynamic import() edges are NOT followed) and reports gzip bytes for:
  *   - shell: what index.html loads (entry script + modulepreloads + entry CSS)
  *   - shell + each lazy route chunk named below (what a first visit to that route downloads)
- * Also fails if server-only code (Gemini SDK, mongoose, express) leaked into the client.
+ * Also fails if server-only code (Gemini SDK, Postgres driver or SQL, express) leaked into the client.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -67,7 +67,7 @@ for (const [name, prefixes] of Object.entries(ROUTES)) {
     budget: BUDGET[name], withinBudget: sum([...all]) <= BUDGET[name],
   };
 }
-const LEAK = [/generativelanguage\.googleapis\.com/, /GoogleGenAI/, /mongoose/i, /express\.Router/];
+const LEAK = [/generativelanguage\.googleapis\.com/, /GoogleGenAI/, /pg_advisory_xact_lock/, /CREATE TABLE IF NOT EXISTS aura_/, /express\.Router/];
 for (const f of js) {
   const src = fs.readFileSync(path.join(assets, f), "utf-8");
   for (const re of LEAK) if (re.test(src)) report.leaks.push(`${f}: ${re}`);

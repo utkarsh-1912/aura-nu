@@ -14,7 +14,7 @@ import { mergeNoteFields, NoteInput, SyncedNote } from "./sync";
  *  - Delete vs edit    -> the remote edit wins (delete is dropped).
  */
 
-/** Re-read this many seqs behind the cursor; covers out-of-order seq visibility on the Mongo store. */
+/** Re-read this many seqs behind the cursor. Postgres commits each user's writes in seq order, so this is defensive (cheap, idempotent). */
 export const OVERLAP = 20;
 const MAX_PUSH_ATTEMPTS = 4;
 const PAGE = 200;

@@ -1,5 +1,7 @@
 # Overhaul: Org Hub, Admin Console, Agent Studio, Workflow Studio
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 ## Done (owned files)
 - New `src/components/org/orgApi.ts`: typed client for /api/org/*, /api/usage; in-memory stale-while-revalidate cache keyed by request path (30s fresh, in-flight dedupe, `invalidate(prefix)`); `useResolvedOrgId()` (route param, else `/api/usage.orgId`, else "none").
 - New `src/components/org/OrgShell.tsx`: shared `OrgTopBar`, `OrgGate` (loading / create-org via POST /api/org / error), `ErrorAlert` (401/403/404/501/503/5xx copy), `InlineSkeleton`.

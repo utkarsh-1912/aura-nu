@@ -6,7 +6,7 @@ import {
 } from "./scimStore";
 
 /**
- * Persistent SCIM directory + token store on top of api/persist.ts (Mongo when connected, files otherwise).
+ * Persistent SCIM directory + token store on top of server/persist.ts (Postgres when connected, files otherwise).
  * Every record carries its orgId and every lookup is keyed/filtered by it, so orgs can never see each other.
  * userName / displayName uniqueness is enforced with atomic "claim" documents (insertIfAbsent).
  */

@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { getTierPermissions } from "../../src/lib/tierPermissions";
 import type { UserTier } from "../../src/types";
+import type { SqlClient } from "../pg";
 
 export interface UsageSnapshot {
   actions: number;
@@ -51,54 +52,55 @@ export class MemoryMeteringStore implements MeteringStore {
   }
 }
 
-/** Minimal structural view of a Mongo collection (no driver import needed). */
-export interface MongoUsageCollectionLike {
-  findOneAndUpdate(filter: Record<string, unknown>, update: Record<string, unknown>, opts: Record<string, unknown>): Promise<any>;
-  updateOne(filter: Record<string, unknown>, update: Record<string, unknown>, opts?: Record<string, unknown>): Promise<unknown>;
-  findOne(filter: Record<string, unknown>): Promise<any>;
-}
-
 /**
- * Mongo store. UNTESTED against a live MongoDB. Docs: { tenant, period, actions, tokensIn, tokensOut }
- * with a unique index on { tenant: 1, period: 1 }. tryConsume is a single conditional $inc
- * (filter `actions <= limit - amount`), so it is atomic under concurrency; when the filter does not
- * match, either the quota is exhausted or the doc is missing (first use), which is resolved by an
- * upsert attempt that tolerates the duplicate-key race.
+ * Postgres store on `aura_usage` (tenant, period, used, tokens_in, tokens_out); one row per tenant and period.
+ * tryConsume is a single conditional upsert: the first use inserts `amount` (already checked against the limit),
+ * later uses only increment when the result stays within the limit (`ON CONFLICT ... DO UPDATE ... WHERE`), so
+ * concurrent calls can never exceed the limit. No row returned means the quota is exhausted.
  */
-export class MongoMeteringStore implements MeteringStore {
-  constructor(private col: MongoUsageCollectionLike) {}
+export class PgMeteringStore implements MeteringStore {
+  constructor(private sql: SqlClient) {}
   async tryConsume(tenant: string, period: string, amount: number, limit: number) {
-    const key = { tenant, period };
     if (limit < 0) {
-      const d = await this.col.findOneAndUpdate(key, { $inc: { actions: amount } }, { upsert: true, returnDocument: "after" });
-      return { ok: true, used: d?.actions ?? amount };
+      const r = await this.sql.query<{ used: number }>(
+        `INSERT INTO aura_usage (tenant, period, used) VALUES ($1, $2, $3)
+         ON CONFLICT (tenant, period) DO UPDATE SET used = aura_usage.used + $3, updated_at = now()
+         RETURNING used`,
+        [tenant, period, amount],
+      );
+      return { ok: true, used: Number(r.rows[0].used) };
     }
     if (amount > limit) return { ok: false, used: (await this.get(tenant, period)).actions };
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const d = await this.col.findOneAndUpdate(
-          { ...key, actions: { $lte: limit - amount } },
-          { $inc: { actions: amount } },
-          { upsert: true, returnDocument: "after" },
-        );
-        return { ok: true, used: d?.actions ?? amount };
-      } catch (e: any) {
-        if (e?.code !== 11000) throw e;
-        // Duplicate key on upsert means the doc exists but the conditional filter failed: quota exhausted.
-        return { ok: false, used: (await this.get(tenant, period)).actions };
-      }
-    }
+    const r = await this.sql.query<{ used: number }>(
+      `INSERT INTO aura_usage (tenant, period, used) VALUES ($1, $2, $3)
+       ON CONFLICT (tenant, period) DO UPDATE SET used = aura_usage.used + $3, updated_at = now()
+       WHERE aura_usage.used + $3 <= $4
+       RETURNING used`,
+      [tenant, period, amount, limit],
+    );
+    if (r.rows.length) return { ok: true, used: Number(r.rows[0].used) };
     return { ok: false, used: (await this.get(tenant, period)).actions };
   }
   async refund(tenant: string, period: string, amount: number) {
-    await this.col.updateOne({ tenant, period, actions: { $gte: amount } }, { $inc: { actions: -amount } });
+    await this.sql.query(
+      "UPDATE aura_usage SET used = GREATEST(0, used - $3), updated_at = now() WHERE tenant = $1 AND period = $2",
+      [tenant, period, amount],
+    );
   }
   async addTokens(tenant: string, period: string, i: number, o: number) {
-    await this.col.updateOne({ tenant, period }, { $inc: { tokensIn: i, tokensOut: o } }, { upsert: true });
+    await this.sql.query(
+      `INSERT INTO aura_usage (tenant, period, tokens_in, tokens_out) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant, period) DO UPDATE SET tokens_in = aura_usage.tokens_in + $3, tokens_out = aura_usage.tokens_out + $4, updated_at = now()`,
+      [tenant, period, i, o],
+    );
   }
   async get(tenant: string, period: string) {
-    const d = await this.col.findOne({ tenant, period });
-    return { actions: d?.actions ?? 0, tokensIn: d?.tokensIn ?? 0, tokensOut: d?.tokensOut ?? 0 };
+    const r = await this.sql.query<{ used: number; tokens_in: string | number; tokens_out: string | number }>(
+      "SELECT used, tokens_in, tokens_out FROM aura_usage WHERE tenant = $1 AND period = $2",
+      [tenant, period],
+    );
+    const d = r.rows[0];
+    return { actions: Number(d?.used ?? 0), tokensIn: Number(d?.tokens_in ?? 0), tokensOut: Number(d?.tokens_out ?? 0) };
   }
 }
 

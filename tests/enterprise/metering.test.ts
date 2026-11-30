@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import express from "express";
 import request from "supertest";
-import { MemoryMeteringStore, MongoMeteringStore, meteringMiddleware, periodOf, nextPeriodStart } from "../../server/enterprise/metering";
+import { MemoryMeteringStore, PgMeteringStore, meteringMiddleware, periodOf, nextPeriodStart } from "../../server/enterprise/metering";
+import { createTestPostgres } from "../../server/pg";
 import type { UserTier } from "../../src/types";
 
 function mk(tier: UserTier, opts: Partial<Parameters<typeof meteringMiddleware>[0]> = {}, handlerStatus = 200) {
@@ -60,11 +61,48 @@ describe("metering", { timeout: 30000 }, () => {
     expect(periodOf(new Date("2026-03-31T23:59:59Z"))).toBe("2026-03");
     expect(nextPeriodStart(new Date("2026-12-15T00:00:00Z"))).toBe("2027-01-01T00:00:00.000Z");
   });
-  it("mongo adapter issues a conditional atomic $inc (shape only, UNTESTED against live Mongo)", async () => {
-    const calls: any[] = [];
-    const col: any = { findOneAndUpdate: async (...a: any[]) => { calls.push(a); return { actions: 3 }; }, updateOne: async () => ({}), findOne: async () => null };
-    const r = await new MongoMeteringStore(col).tryConsume("t", "2026-01", 1, 50);
-    expect(r).toEqual({ ok: true, used: 3 });
-    expect(calls[0][0]).toMatchObject({ tenant: "t", period: "2026-01", actions: { $lte: 49 } });
+  it("postgres store: conditional atomic increment, refund, tokens (real Postgres via PGlite)", async () => {
+    const sql = await createTestPostgres();
+    try {
+      const st = new PgMeteringStore(sql);
+      expect(await st.get("t", "2026-01")).toEqual({ actions: 0, tokensIn: 0, tokensOut: 0 });
+      expect(await st.tryConsume("t", "2026-01", 1, 50)).toEqual({ ok: true, used: 1 });
+      expect(await st.tryConsume("t", "2026-01", 60, 50)).toEqual({ ok: false, used: 1 });
+      expect(await st.tryConsume("t", "2026-01", 49, 50)).toEqual({ ok: true, used: 50 });
+      expect(await st.tryConsume("t", "2026-01", 1, 50)).toEqual({ ok: false, used: 50 });
+      await st.refund("t", "2026-01", 2);
+      expect((await st.get("t", "2026-01")).actions).toBe(48);
+      await st.refund("t", "2026-01", 1000);
+      expect((await st.get("t", "2026-01")).actions).toBe(0); // never negative
+      await st.refund("nobody", "2026-01", 1); // no row: no-op
+      expect(await st.tryConsume("u", "2026-01", 5, -1)).toEqual({ ok: true, used: 5 }); // unlimited, still counted
+      expect(await st.tryConsume("u", "2026-01", 5, -1)).toEqual({ ok: true, used: 10 });
+      await st.addTokens("t", "2026-01", 10, 20);
+      await st.addTokens("t", "2026-01", 1, 2);
+      await st.addTokens("fresh", "2026-01", 3, 4); // creates the row
+      expect(await st.get("t", "2026-01")).toEqual({ actions: 0, tokensIn: 11, tokensOut: 22 });
+      expect(await st.get("fresh", "2026-01")).toEqual({ actions: 0, tokensIn: 3, tokensOut: 4 });
+      expect(await st.get("t", "2026-02")).toEqual({ actions: 0, tokensIn: 0, tokensOut: 0 }); // periods isolated
+
+      // Parallel consumers (including the first-use insert race) never exceed the limit.
+      const rs = await Promise.all(Array.from({ length: 30 }, () => st.tryConsume("race", "2026-01", 1, 7)));
+      expect(rs.filter((r) => r.ok)).toHaveLength(7);
+      expect((await st.get("race", "2026-01")).actions).toBe(7);
+      expect(Math.max(...rs.map((r) => r.used))).toBe(7);
+    } finally {
+      await sql.close();
+    }
+  });
+  it("postgres store behind the middleware enforces the limit under concurrency", async () => {
+    const sql = await createTestPostgres();
+    try {
+      const store = new PgMeteringStore(sql);
+      const app = express().post("/ai", meteringMiddleware({ store, tenantOf: () => "c", tierOf: async () => "personal", limitOverride: () => 4 }), (_q, r) => { r.json({ ok: true }); });
+      const rs = await Promise.all(Array.from({ length: 15 }, () => request(app).post("/ai")));
+      expect(rs.filter((r) => r.status === 200)).toHaveLength(4);
+      expect(rs.filter((r) => r.status === 429)).toHaveLength(11);
+    } finally {
+      await sql.close();
+    }
   });
 });

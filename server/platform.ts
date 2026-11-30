@@ -6,21 +6,22 @@ import { getTierPermissions } from "../src/lib/tierPermissions";
 import { getUserEmail } from "./auth";
 import { createAclAccessChecker } from "./collab/access";
 import type { AccessChecker } from "./collab/server";
-import { MongoMeteringStore, meteringMiddleware, nextPeriodStart, periodOf, type MeteringStore, type MongoUsageCollectionLike } from "./enterprise/metering";
+import { PgMeteringStore, meteringMiddleware, nextPeriodStart, periodOf, type MeteringStore } from "./enterprise/metering";
 import { createScimRouter } from "./enterprise/scim";
 import { PersistentScimDirectory, PersistentScimTokens } from "./enterprise/scimPersist";
 import { AiPolicyStore, CollectionMeteringStore, isAiPolicy, strictest } from "./aiPolicy";
 import { GrantStore, withOwnerRegistration, type ResourceDoc } from "./grantStore";
 import type { NoteStore } from "./noteStore";
-import { createCollectionFactory, type MongoCollLike } from "./persist";
+import { createCollectionFactory } from "./persist";
+import type { SqlClient } from "./pg";
 import { createSharesRouter } from "./sharesRoutes";
 import { ORG_ID_RE, Tenancy, type OrgDirectory, type TenantInfo } from "./tenancy";
 
 export interface PlatformDeps {
   /** File backend root (also where tests point at a temp dir). */
   dataDir: string;
-  /** Native Mongo collection by short name when connected; null/undefined -> file backend. */
-  mongo?: (name: string) => MongoCollLike | null;
+  /** Postgres client (Neon) when connected; null/undefined -> file backend. */
+  pg?: () => SqlClient | null;
   /** Use in-memory collections (tests). */
   memory?: boolean;
   production: boolean;
@@ -50,7 +51,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function createPlatform(deps: PlatformDeps) {
   const now = () => (deps.now ?? Date.now)();
   const log = deps.log ?? ((m: string, e?: unknown) => console.error(m, e));
-  const collection = createCollectionFactory({ dataDir: deps.dataDir, mongo: (n) => deps.mongo?.(n) ?? null, memory: deps.memory });
+  const collection = createCollectionFactory({ dataDir: deps.dataDir, pg: () => deps.pg?.() ?? null, memory: deps.memory });
 
   // ---- stores
   const tenancy = new Tenancy(deps.orgs, 15_000, now);
@@ -64,12 +65,12 @@ export function createPlatform(deps: PlatformDeps) {
   const policies = new AiPolicyStore(collection("ai_policy"));
 
   const fileUsage = new CollectionMeteringStore(collection("usage"));
-  let mongoUsage: { raw: MongoCollLike; store: MongoMeteringStore } | null = null;
+  let pgUsage: { sql: SqlClient; store: PgMeteringStore } | null = null;
   const pickUsage = (): MeteringStore => {
-    const raw = deps.mongo?.("usage") ?? null;
-    if (!raw) return fileUsage;
-    if (!mongoUsage || mongoUsage.raw !== raw) mongoUsage = { raw, store: new MongoMeteringStore(raw as unknown as MongoUsageCollectionLike) };
-    return mongoUsage.store;
+    const sql = deps.pg?.() ?? null;
+    if (!sql) return fileUsage;
+    if (!pgUsage || pgUsage.sql !== sql) pgUsage = { sql, store: new PgMeteringStore(sql) };
+    return pgUsage.store;
   };
   const meteringStore: MeteringStore = {
     tryConsume: (...a) => pickUsage().tryConsume(...a),

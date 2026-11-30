@@ -3,7 +3,7 @@ import { getUserEmail } from "../auth";
 import { AiRouter } from "../../src/ai/router";
 import { AiError, AiPolicy, ChatMessage, ChatRequest, ToolDefinition, Usage } from "../../src/ai/types";
 
-/** Metering hook (interface only). The lead supplies a real implementation (Mongo/Redis/etc). */
+/** Metering hook (interface only). The lead supplies a real implementation (Postgres/Redis/etc). */
 export interface AiMeter {
   /** Return {allowed:false} to reject with 429 before any provider is called. */
   check(userEmail: string, kind: "chat" | "embed"): Promise<{ allowed: boolean; reason?: string }> | { allowed: boolean; reason?: string };

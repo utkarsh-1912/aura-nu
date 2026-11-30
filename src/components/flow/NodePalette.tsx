@@ -26,9 +26,9 @@ export default function NodePalette({ onAdd }: { dark?: boolean; onAdd: (t: Node
   return (
     <nav
       aria-label="Node palette"
-      className="flex shrink-0 gap-2 overflow-x-auto border-b border-line bg-sidebar p-2 md:w-44 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:p-3"
+      className="flex shrink-0 gap-2 overflow-x-auto border-b border-line bg-sidebar p-2 md:min-h-0 md:flex-1 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-3"
     >
-      <div className="hidden px-1 font-mono text-[10px] uppercase tracking-wide text-fg-muted md:block">Nodes</div>
+      <div className="hidden px-1 text-[12px] font-medium text-fg-muted md:block">Add a step</div>
       {PALETTE.map((t) => {
         const m = NODE_META[t];
         return (

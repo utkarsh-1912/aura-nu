@@ -11,7 +11,7 @@
  *   PUT    /runs/:runId          { run, steps? } -> { ok, created }
  *   DELETE /runs/:runId          -> { ok }
  *
- * Mount behind requireAuth: app.use("/api/flows", createFlowsRouter({ dataDir, mongo })).
+ * Mount behind requireAuth: app.use("/api/flows", createFlowsRouter({ dataDir, pg })).
  */
 import { Router, type Request, type Response } from "express";
 import { getUserEmail } from "./auth";

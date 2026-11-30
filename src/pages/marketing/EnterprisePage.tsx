@@ -69,7 +69,7 @@ function Edge({ label, both }: { label: string; both?: boolean }) {
 const FLOWS: { from: string; to: string; via: string }[] = [
   { from: "Browser app", to: "API function", via: "HTTPS JSON with a Firebase ID token (notes sync, sharing, admin, AI)" },
   { from: "Browser app", to: "Collab host", via: "WebSocket with Yjs updates, only while co-editing" },
-  { from: "API function and collab host", to: "MongoDB", via: "One managed cluster; production refuses to start without it" },
+  { from: "API function and collab host", to: "Neon Postgres", via: "One serverless Postgres database over its pooled connection; production refuses to start without it" },
   { from: "Your identity provider", to: "API function", via: "SCIM 2.0 at /scim/v2/<org>, with a per-organisation bearer token" },
 ];
 
@@ -87,7 +87,7 @@ function ArchitectureDiagram() {
         <Edge label="HTTPS + ID token" />
         <Node icon={<Server size={16} />} title="API function" lines={["One serverless function", "Auth, rate limits, routes", "/api and /scim/v2"]} />
         <Edge label="driver" />
-        <Node className="row-span-2" icon={<Database size={16} />} title="MongoDB" lines={["Notes, orgs, audit log", "Shares, SCIM, AI policy, usage", "Collab document log"]} />
+        <Node className="row-span-2" icon={<Database size={16} />} title="Neon Postgres" lines={["Notes, orgs, audit log", "Shares, SCIM, AI policy, usage", "Collab document log"]} />
         <Edge label="WebSocket (Yjs)" both />
         <Node icon={<ArrowLeftRight size={16} />} title="Collab host" lines={["Always-on Node process", "Same API build", "Live co-editing rooms"]} />
         <Edge label="driver" />
@@ -185,12 +185,12 @@ export default function EnterprisePage() {
               <Eyebrow>Deployment shape</Eyebrow>
               <h2 className="text-[24px] font-semibold leading-tight tracking-tight text-fg sm:text-[30px]">Three moving parts</h2>
               <p className="text-[15px] leading-relaxed text-fg-muted">
-                A single serverless API function, one MongoDB cluster, and a separate always-on host for live co-editing. Static files are served from a CDN.
+                A single serverless API function, one Neon Postgres database, and a separate always-on host for live co-editing. Static files are served from a CDN.
               </p>
               <CheckList
                 items={[
                   "Identity comes from Firebase ID tokens, verified by the API on every request.",
-                  "Production requires MongoDB and never falls back to local files.",
+                  "Production requires Postgres and never falls back to local files.",
                   "Rate limits are kept per instance today; a shared store can be plugged in.",
                 ]}
               />

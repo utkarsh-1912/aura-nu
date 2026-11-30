@@ -1,6 +1,7 @@
 import { Router, type Request } from "express";
 import { getUserEmail } from "./auth";
-import { createCollectionFactory, type DocCollection, type MongoCollLike } from "./persist";
+import { createCollectionFactory, type DocCollection } from "./persist";
+import type { SqlClient } from "./pg";
 import { validateRule, type Rule } from "../src/core/smartFolders";
 
 /**
@@ -12,7 +13,7 @@ import { validateRule, type Rule } from "../src/core/smartFolders";
  *
  * PUT is a partial, last-write-wins merge: fields present in the body replace the stored fields, the
  * server stamps `updatedAt` (ms since epoch, server clock) and the whole merged record is returned.
- * Storage: Mongo `aura_preferences` (keyed by lower-cased email) when connected, else a file collection.
+ * Storage: Postgres `aura_docs` collection "preferences" (keyed by lower-cased email) when connected, else a file collection.
  */
 
 export interface OnboardingPrefs {
@@ -166,15 +167,15 @@ export function preferencesStoreFrom(col: DocCollection<Preferences>, now: () =>
 export interface PreferencesStoreOpts {
   /** Root of the dev file backend (e.g. `<dataDir>/platform`). */
   dataDir: string;
-  /** Native collection when Mongo is connected (`aura_<name>`), else null -> file backend. */
-  mongo?: (name: string) => MongoCollLike | null;
+  /** Postgres client when connected (Neon), else null -> file backend. */
+  pg?: () => SqlClient | null;
   memory?: boolean;
   now?: () => number;
 }
 
-/** Mongo `aura_preferences` when connected, atomic file collection `<dataDir>/preferences` otherwise. */
+/** Postgres (`aura_docs`, collection "preferences") when connected, atomic file collection `<dataDir>/preferences` otherwise. */
 export function createPreferencesStore(opts: PreferencesStoreOpts): PreferencesStore {
-  const col = createCollectionFactory({ dataDir: opts.dataDir, mongo: opts.mongo, memory: opts.memory })<Preferences>("preferences");
+  const col = createCollectionFactory({ dataDir: opts.dataDir, pg: opts.pg, memory: opts.memory })<Preferences>("preferences");
   return preferencesStoreFrom(col, opts.now);
 }
 

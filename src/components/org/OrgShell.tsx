@@ -146,8 +146,8 @@ export function OrgGate({ resolution, children }: { resolution: OrgResolution; c
         {resolution.state === "none" && <CreateOrgPanel onCreated={(id) => navigate(`/org/${encodeURIComponent(id)}`, { replace: true })} />}
         {resolution.state === "unavailable" && (
           <div className="w-full max-w-md">
-            <Alert tone="warning" title="Organizations need the database (MONGODB_URI) configured" action={<Button size="sm" onClick={resolution.retry}>Retry</Button>}>
-              This server is running without MongoDB, so organizations, members and admin settings are unavailable. Notes and personal features still work.
+            <Alert tone="warning" title="Organizations need the database (DATABASE_URL) configured" action={<Button size="sm" onClick={resolution.retry}>Retry</Button>}>
+              This server is running without its Postgres database, so organizations, members and admin settings are unavailable. Notes and personal features still work.
             </Alert>
           </div>
         )}

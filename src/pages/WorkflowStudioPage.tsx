@@ -4,9 +4,9 @@ import {
   type Node, type Edge, type NodeChange, type EdgeChange, type Connection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2, MoreHorizontal, Plug, ArrowLeft } from "lucide-react";
+import { LayoutTemplate, Download, Upload, CheckCircle2, AlertTriangle, XCircle, Save, History, Copy, Trash2, MoreHorizontal, Plug, ArrowLeft, Plus, Play, FlaskConical, Workflow as WorkflowIcon } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { Badge, Button, Dialog, Field, IconButton, LogoMark, Menu, Select, Spinner, Switch, Textarea } from "../ui";
+import { Badge, Button, Dialog, Field, IconButton, LogoMark, Menu, Select, Spinner, Switch, Textarea, Tooltip, cn } from "../ui";
 import { OrgTopBar, WORKSPACE_HOME } from "../components/org/OrgShell";
 import McpServersPanel from "../components/flow/McpServersPanel";
 import { getFlowSession, type FlowSession } from "../features/flows/session";
@@ -259,6 +259,15 @@ function Designer({ userEmail, activeTheme, session }: Props & { session: FlowSe
   const fit = () => setTimeout(() => rf.fitView({ padding: 0.2 }), 50);
   const switchTo = (id: string) => { setActiveId(id); setSelected(null); setRun(null); setSteps([]); setHistory([]); fit(); };
 
+  /** New empty workflow: starts from a template's shape so every required field stays valid. */
+  const createBlank = () => {
+    const base = cloneTemplateFlow(FLOW_TEMPLATES[0].id, `flow_${Date.now().toString(36)}`);
+    const trigger = base.nodes.find((n) => n.type === "trigger");
+    const nodes = trigger ? [{ ...trigger, kind: "manual" } as FlowNode] : base.nodes.slice(0, 1);
+    const created = library.create(autoLayout({ ...base, name: "Untitled workflow", nodes, edges: [] }, true));
+    switchTo(created.id);
+  };
+
   const loadTemplate = (id: string) => {
     const created = library.create(autoLayout(cloneTemplateFlow(id, `flow_${Date.now().toString(36)}`), true));
     setModal(null); switchTo(created.id);
@@ -335,56 +344,119 @@ function Designer({ userEmail, activeTheme, session }: Props & { session: FlowSe
       <style>{FLOW_THEME_CSS}</style>
       {personal ? <PersonalTopBar /> : <OrgTopBar orgId={orgId} />}
       <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-1.5 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2">
-          <Select aria-label="Workflow" className="h-8 w-36 sm:w-44" value={entry.id} onChange={(e) => switchTo(e.target.value)}>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {/* Below md the workflow rail is hidden, so keep a switcher here */}
+          <Select aria-label="Workflow" className="h-8 w-36 md:hidden" value={entry.id} onChange={(e) => switchTo(e.target.value)}>
             {stored.map((f) => <option key={f.id} value={f.id}>{f.graph.name}</option>)}
           </Select>
           <input
             value={flow.name}
             onChange={(e) => setFlow((f) => ({ ...f, name: e.target.value }))}
-            className="h-8 w-40 rounded-md border border-transparent bg-transparent px-2 text-[14px] font-semibold text-fg hover:border-line focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 sm:w-56"
+            className="h-8 min-w-0 max-w-64 flex-1 rounded-md border border-transparent bg-transparent px-2 text-[15px] font-semibold text-fg hover:border-line focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
             aria-label="Workflow name"
           />
-          <span className="hidden whitespace-nowrap text-[12px] text-fg-muted lg:inline">v{flow.version} · {flow.nodes.length} nodes</span>
           <Badge tone={errorCount ? "danger" : "success"}>
             {errorCount ? <XCircle size={12} aria-hidden /> : <CheckCircle2 size={12} aria-hidden />}
             {errorCount ? `${errorCount} error${errorCount > 1 ? "s" : ""}` : "Valid"}
           </Badge>
+          <span className="hidden whitespace-nowrap text-[12px] text-fg-muted xl:inline">v{flow.version} · {flow.nodes.length} nodes</span>
           <span className="hidden md:inline"><SyncBadge status={syncStatus} /></span>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-[12px] text-fg-muted">
+
+        {/* Primary actions: always visible */}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="primary" className="h-10 sm:h-8" leadingIcon={<FlaskConical size={14} />} loading={busy} disabled={busy || errorCount > 0} onClick={() => doRun(true)}>
+            Test run
+          </Button>
+          <Tooltip text={usingReal ? "Runs on the selected note and writes changes" : "Pick one of your notes under Run on to run live"}>
+            <Button className="h-10 sm:h-8" leadingIcon={<Play size={14} />} disabled={busy || errorCount > 0 || !usingReal} onClick={() => doRun(false)}>
+              Run live
+            </Button>
+          </Tooltip>
+          <Button className="h-10 sm:h-8" leadingIcon={<Save size={14} />} onClick={() => library.commitVersion(activeId)} disabled={errorCount > 0}>Save version</Button>
+          <Button className="hidden h-8 lg:inline-flex" leadingIcon={<History size={14} />} onClick={() => setModal("versions")}>Versions</Button>
+          <Button className="hidden h-8 lg:inline-flex" leadingIcon={<LayoutTemplate size={14} />} onClick={() => setModal("templates")}>Templates</Button>
+
+          {/* Secondary actions: labelled icon buttons on wide screens, folded into the menu below lg */}
+          <div className="hidden items-center gap-0.5 border-l border-line pl-2 lg:flex">
+            <IconButton label="MCP servers" size="sm" onClick={() => setModal("mcp")}><Plug size={15} /></IconButton>
+            <IconButton label="Import or edit JSON" size="sm" onClick={openJson}><Upload size={15} /></IconButton>
+            <IconButton label="Export JSON" size="sm" onClick={download}><Download size={15} /></IconButton>
+            <IconButton label="Duplicate workflow" size="sm" onClick={() => { const d = library.duplicate(activeId); if (d) switchTo(d.id); }}><Copy size={15} /></IconButton>
+            <IconButton label={stored.length < 2 ? "Delete workflow (keep at least one)" : "Delete workflow"} size="sm" disabled={stored.length < 2} onClick={() => setModal("delete")} className="hover:text-danger"><Trash2 size={15} /></IconButton>
+          </div>
+          <div className="lg:hidden">
+            <Menu
+              align="end"
+              trigger={({ toggle, props }) => (
+                <IconButton label="More workflow actions" className="h-10 w-10 sm:h-8 sm:w-8" onClick={toggle} {...(props as any)}>
+                  <MoreHorizontal size={16} />
+                </IconButton>
+              )}
+              items={[
+                { id: "new", label: "New workflow", icon: <Plus size={14} />, onSelect: createBlank },
+                { id: "templates", label: "Templates", icon: <LayoutTemplate size={14} />, onSelect: () => setModal("templates") },
+                { id: "versions", label: "Version history", icon: <History size={14} />, onSelect: () => setModal("versions") },
+                { id: "mcp", label: "MCP servers", icon: <Plug size={14} />, onSelect: () => setModal("mcp") },
+                { id: "dup", label: "Duplicate", icon: <Copy size={14} />, onSelect: () => { const d = library.duplicate(activeId); if (d) switchTo(d.id); } },
+                { id: "json", label: "Import / edit JSON", icon: <Upload size={14} />, onSelect: openJson },
+                { id: "export", label: "Export JSON", icon: <Download size={14} />, onSelect: download },
+                "separator",
+                { id: "delete", label: "Delete workflow", icon: <Trash2 size={14} />, danger: true, disabled: stored.length < 2, onSelect: () => setModal("delete") },
+              ]}
+            />
+          </div>
+        </div>
+
+        {/* Automation switches get their own line so they are never squeezed out */}
+        <div className="flex w-full flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-fg-muted">
+          <label className="flex items-center gap-2">
             <Switch checked={entry.enabled} onChange={(on) => library.setEnabled(activeId, on)} label={automatic ? "Run automatically" : "Enabled"} disabled={!automatic} />
-            <span className="hidden sm:inline">{automatic ? "Run automatically" : "Manual trigger"}</span>
+            <span>{automatic ? "Run automatically when the trigger fires" : "Manual trigger: runs only when you start it"}</span>
           </label>
-          <label className="flex items-center gap-2 text-[12px] text-fg-muted">
+          <label className="flex items-center gap-2">
             <Switch checked={killed} onChange={(on) => library.setKilled(on)} label="Pause all automation" />
-            <span className="hidden sm:inline">Pause all</span>
+            <span>Pause all automation</span>
           </label>
-          <Button className="h-10 sm:h-8" leadingIcon={<LayoutTemplate size={14} />} onClick={() => setModal("templates")}>Templates</Button>
-          <Button variant="primary" className="h-10 sm:h-8" leadingIcon={<Save size={14} />} onClick={() => library.commitVersion(activeId)} disabled={errorCount > 0}>Save version</Button>
-          <Menu
-            align="end"
-            trigger={({ toggle, props }) => (
-              <IconButton label="More workflow actions" className="h-10 w-10 sm:h-8 sm:w-8" onClick={toggle} {...(props as any)}>
-                <MoreHorizontal size={16} />
-              </IconButton>
-            )}
-            items={[
-              { id: "versions", label: "Version history", icon: <History size={14} />, onSelect: () => setModal("versions") },
-              { id: "mcp", label: "MCP servers", icon: <Plug size={14} />, onSelect: () => setModal("mcp") },
-              { id: "dup", label: "Duplicate", icon: <Copy size={14} />, onSelect: () => { const d = library.duplicate(activeId); if (d) switchTo(d.id); } },
-              { id: "json", label: "Import / edit JSON", icon: <Upload size={14} />, onSelect: openJson },
-              { id: "export", label: "Export JSON", icon: <Download size={14} />, onSelect: download },
-              "separator",
-              { id: "delete", label: "Delete workflow", icon: <Trash2 size={14} />, danger: true, disabled: stored.length < 2, onSelect: () => setModal("delete") },
-            ]}
-          />
         </div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <NodePalette onAdd={(t) => addNode(t)} />
+        <aside aria-label="Workflows and nodes" className="flex shrink-0 flex-col border-line md:w-56 md:border-r">
+          <div className="hidden min-h-0 flex-col md:flex md:max-h-[45%]">
+            <div className="flex items-center justify-between px-3 pb-1 pt-3">
+              <span className="text-[12px] font-medium text-fg-muted">Workflows</span>
+              <span className="flex items-center gap-0.5">
+                <IconButton label="Templates" size="sm" onClick={() => setModal("templates")}><LayoutTemplate size={14} /></IconButton>
+                <IconButton label="New workflow" size="sm" onClick={createBlank}><Plus size={15} /></IconButton>
+              </span>
+            </div>
+            <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" aria-label="Your workflows">
+              {stored.map((f) => {
+                const on = f.id === entry.id;
+                return (
+                  <li key={f.id}>
+                    <button
+                      type="button"
+                      aria-current={on ? "page" : undefined}
+                      onClick={() => switchTo(f.id)}
+                      className={cn(
+                        "flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-accent",
+                        on ? "bg-accent-soft font-medium text-accent" : "text-fg hover:bg-hover",
+                      )}
+                    >
+                      <WorkflowIcon size={14} aria-hidden className={on ? "text-accent" : "text-fg-subtle"} />
+                      <span className="min-w-0 flex-1 truncate">{f.graph.name || "Untitled workflow"}</span>
+                      {f.enabled && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-success" aria-label="Runs automatically" />}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="hidden border-t border-line md:block" />
+          <NodePalette onAdd={(t) => addNode(t)} />
+        </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={wrapper} className="relative min-h-[320px] flex-1" onDrop={onDrop} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}>
             <RF

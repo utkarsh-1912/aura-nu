@@ -220,15 +220,17 @@ function Sidebar({
   }, [activeNotes, activeTag]);
 
   // Quick views (reference: Starred / Archive / Trash with real counts). Also note drop targets.
+  // Primary places, one aligned block at the top (reference: Starred / Archive / Trash with real counts).
+  // `drop` = note drop target (drag a note onto it to star / archive / trash).
   const quickViews = [
-    { id: "Favorites", label: "Starred", icon: Star, count: quick.starred },
-    { id: "Archive", label: "Archive", icon: Archive, count: quick.archived },
-    { id: "Trash", label: "Trash", icon: Trash2, count: quick.trashed },
+    { id: "Dashboard", label: "Home", icon: Home, count: 0, drop: false },
+    { id: "All Notes", label: "All notes", icon: FileText, count: totalNotesCount, drop: false },
+    { id: "Favorites", label: "Starred", icon: Star, count: quick.starred, drop: true },
+    { id: "Archive", label: "Archive", icon: Archive, count: quick.archived, drop: true },
+    { id: "Trash", label: "Trash", icon: Trash2, count: quick.trashed, drop: true },
   ];
-  // Remaining built-in views, kept in a collapsible "Views" group so no navigation is lost.
+  // Status filters sit directly under the primary places (same geometry), not at the bottom.
   const moreViews = [
-    { id: "Dashboard", label: "Home", icon: Home, count: 0 },
-    { id: "All Notes", label: "All notes", icon: FileText, count: totalNotesCount },
     { id: "Pinned", label: "Pinned", icon: Pin, count: pinnedCount },
     { id: "Drafts", label: "Drafts", icon: FileEdit, count: draftCount },
     { id: "Published", label: "Published", icon: Globe, count: publishedCount },
@@ -814,7 +816,7 @@ function Sidebar({
     );
   };
 
-  const viewsOpen = sectionOpen("views", false);
+  const viewsOpen = sectionOpen("filters", true);
   const tagsOpen = sectionOpen("tags", false);
   const recentOpen = sectionOpen("recent", true);
   const treeOpen = sectionOpen("workspace", true);
@@ -882,9 +884,9 @@ function Sidebar({
               label={v.count > 0 ? `${v.label} (${v.count})` : v.label}
               active={activeFolder === v.id && activeTag === null}
               onClick={() => handleSelectNav(v.id)}
-              onDragOver={(e) => handleDragOverNav(e, v.id)}
-              onDragLeave={handleDragLeaveNav}
-              onDrop={(e) => handleDropOnNav(e, v.id)}
+              {...(v.drop
+                ? { onDragOver: (e: React.DragEvent) => handleDragOverNav(e, v.id), onDragLeave: handleDragLeaveNav, onDrop: (e: React.DragEvent) => handleDropOnNav(e, v.id) }
+                : {})}
             >
               <v.icon size={16} />
             </RailButton>
@@ -914,11 +916,17 @@ function Sidebar({
         </nav>
       ) : (
         <nav id="main-navigation-section" aria-label="Notes navigation" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
-          {/* Quick views */}
-          <div className="flex flex-col gap-px">{quickViews.map((v) => viewRow(v, true))}</div>
+          {/* Primary places */}
+          <div className="flex flex-col gap-px">{quickViews.map((v) => viewRow(v, v.drop))}</div>
+
+          {/* Status filters, directly under the places they filter */}
+          <div className="mt-3">
+            <SectionLabel label="Filters" open={viewsOpen} onToggle={() => toggleSection("filters", true)} />
+            {viewsOpen && <div className="flex flex-col gap-px">{moreViews.map((v) => viewRow(v, false))}</div>}
+          </div>
 
           {/* Notifications + Settings */}
-          <div className="mt-4 flex flex-col gap-px">
+          <div className="mt-3 flex flex-col gap-px">
             {onOpenNotifications && (
               <button type="button" onClick={onOpenNotifications} className={cn(NAV_ROW, NAV_IDLE)}>
                 <Bell size={16} aria-hidden className="shrink-0 text-nav-muted" />
@@ -974,12 +982,6 @@ function Sidebar({
                 <span className="min-w-0 flex-1 truncate">New workspace</span>
               </button>
             </div>
-          </div>
-
-          {/* Other built-in views */}
-          <div className="mt-3">
-            <SectionLabel label="Views" open={viewsOpen} onToggle={() => toggleSection("views", false)} />
-            {viewsOpen && <div className="flex flex-col gap-px">{moreViews.map((v) => viewRow(v, false))}</div>}
           </div>
 
           {/* Smart folders */}

@@ -7,7 +7,7 @@ import { usePageMeta } from "../../components/marketing/usePageMeta";
 /** Fields of the public GET /api/health response this page relies on (server/app.ts). */
 interface Health {
   status?: string;
-  /** db.mode(): "mongodb" | "json_file" (dev file store) | "connecting" | "unavailable" */
+  /** db.mode(): "postgres" | "json_file" (dev file store) | "connecting" | "unavailable" */
   database?: string;
   geminiStatus?: boolean;
   timestamp?: number;
@@ -54,7 +54,7 @@ function Row({ label, tone, value, detail }: { label: string; tone: Tone; value:
 function database(h: Health | null): { tone: Tone; value: string; detail?: string } {
   if (!h) return { tone: "neutral", value: "Unknown" };
   switch (h.database) {
-    case "mongodb":
+    case "postgres":
       return { tone: "success", value: "Connected" };
     case "json_file":
       return { tone: "warning", value: "Development store", detail: "This server is using its local development file store, not the production database." };

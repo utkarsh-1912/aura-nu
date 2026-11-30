@@ -13,7 +13,7 @@ export interface OrgMembership {
 }
 
 export interface OrgDirectory {
-  /** false when no org database is reachable (local dev without Mongo): everyone is a personal user. */
+  /** false when no org database is reachable (local dev without Postgres): everyone is a personal user. */
   available(): boolean;
   memberships(email: string): Promise<OrgMembership[]>;
   orgTier(orgId: string): Promise<UserTier | null>;

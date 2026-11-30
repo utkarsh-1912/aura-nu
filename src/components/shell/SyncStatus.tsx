@@ -10,12 +10,31 @@ export interface SyncState {
   /** navigator.onLine, kept current by online/offline events. */
   online: boolean;
   onRetry?: () => void;
+  /** Last sync failure from the server or network, when status is "error". */
+  error?: string | null;
+}
+
+/** Turns a sync failure message into a short, actionable explanation. */
+export function explainSyncError(error?: string | null): string {
+  if (!error) return "";
+  const status = Number(/\b(\d{3})\b/.exec(error)?.[1]);
+  if (/storage_unavailable/.test(error)) return "The server has no database configured (DATABASE_URL).";
+  if (status === 401) return "The server could not verify your sign-in. Sign out and in again; if it persists, check FIREBASE_PROJECT_ID on the server.";
+  if (status === 403) return "The server refused access to these notes.";
+  if (status === 404) return "The sync API was not found on this server (is the API running at /api?).";
+  if (status === 413) return "A note is too large to sync.";
+  if (status === 429) return "Too many requests; sync will retry shortly.";
+  if (status >= 500) return `The server failed (${status}). Check the server logs.`;
+  return error;
 }
 
 export function describeSync(s: SyncState): { label: string; tone: "ok" | "busy" | "warn" | "error"; detail: string } {
   if (!s.online || s.status === "offline")
     return { label: s.pending ? `Offline · ${s.pending} pending` : "Offline", tone: "warn", detail: "Changes are saved on this device and sync when you reconnect." };
-  if (s.status === "error") return { label: s.pending ? `Sync failed · ${s.pending} pending` : "Sync failed", tone: "error", detail: "Changes are kept on this device. Select to retry." };
+  if (s.status === "error") {
+    const why = explainSyncError(s.error);
+    return { label: s.pending ? `Sync failed · ${s.pending} pending` : "Sync failed", tone: "error", detail: `${why ? `${why} ` : ""}Changes are kept on this device. Select to retry.` };
+  }
   if (s.status === "syncing") return { label: "Syncing", tone: "busy", detail: "Uploading recent changes." };
   if (s.pending > 0) return { label: `${s.pending} pending`, tone: "busy", detail: "Waiting to upload recent changes." };
   return { label: "Synced", tone: "ok", detail: "All changes are saved to the cloud." };

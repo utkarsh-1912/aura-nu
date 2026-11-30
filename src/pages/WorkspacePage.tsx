@@ -1798,8 +1798,8 @@ export default function WorkspacePage({
   const deferredWorkspaceNotes = useDeferredValue(allWorkspaceNotes);
 
   const syncState = useMemo<SyncState>(
-    () => ({ status: noteSync.status, pending: noteSync.pending, online: isOnline, onRetry: h.onRetrySync }),
-    [noteSync.status, noteSync.pending, isOnline, h],
+    () => ({ status: noteSync.status, pending: noteSync.pending, online: isOnline, onRetry: h.onRetrySync, error: noteSync.error }),
+    [noteSync.status, noteSync.pending, noteSync.error, isOnline, h],
   );
 
   const sidebarProps = {

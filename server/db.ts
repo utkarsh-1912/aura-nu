@@ -1,123 +1,102 @@
-import type { Mongoose } from "mongoose";
+import { connectPostgres, migrate, type SqlClient } from "./pg";
 import { logger, type Logger } from "./observability";
 
 /**
- * MongoDB connection management.
+ * Postgres (Neon) connection management.
  *
- * - One connection per process, cached on globalThis so warm serverless invocations (and module
- *   re-evaluation in dev/HMR) reuse it instead of reconnecting.
- * - Production REQUIRES MONGODB_URI: there is no JSON-file fallback there (files are ephemeral and
- *   per-instance on Vercel). Missing URI or a failed connection => `active()` stays false and the API
- *   answers 503 `storage_unavailable` instead of silently writing to local disk.
- * - Development keeps the file backend when Mongo is not reachable.
+ * - DATABASE_URL is the Neon *pooled* connection string (host contains `-pooler`, `sslmode=require`).
+ *   The pool is cached on globalThis by server/pg.ts, and the connect + migrate attempt is cached here, so warm
+ *   serverless invocations (and module re-evaluation in dev) reuse both instead of reconnecting.
+ * - On connect the idempotent schema (server/pg.ts SCHEMA) is applied under an advisory lock.
+ * - Production REQUIRES DATABASE_URL: there is no JSON-file fallback there (files are ephemeral and per-instance on
+ *   Vercel). Missing URL or a failed connection => `active()` stays false and the API answers 503
+ *   `storage_unavailable` instead of silently writing to local disk.
+ * - Development without DATABASE_URL (or with an unreachable one) keeps the file backend.
  */
+export type DbMode = "connecting" | "postgres" | "file" | "unavailable";
+
 export interface DbHandle {
-  mongoose: Mongoose;
-  /** True once connected. */
+  /** The connected client, or null (file backend in dev, unavailable in production, or still connecting). */
+  sql(): SqlClient | null;
+  /** True once connected and migrated. */
   active(): boolean;
   /** Resolves when the connect attempt settled (connected or failed). Never rejects. */
   ready(): Promise<void>;
-  /** "connecting" until the first attempt settles; then "mongodb", "file" (dev) or "unavailable" (production without a database). */
-  mode(): "connecting" | "mongodb" | "file" | "unavailable";
+  /** "connecting" until the first attempt settles; then "postgres", "file" (dev) or "unavailable" (production without a database). */
+  mode(): DbMode;
   production: boolean;
+  /** Closes the pool (graceful shutdown). */
+  close(): Promise<void>;
 }
 
 interface Cached {
-  uri: string;
+  url: string;
   promise: Promise<void>;
-  active: boolean;
-  settled?: boolean;
-  indexes?: Promise<void>;
+  client: SqlClient | null;
+  settled: boolean;
 }
 const g = globalThis as unknown as { __auraDb?: Cached };
 
-/** Indexes for every query path used by api/index.ts + server/* (see docs/architecture.md#indexes). */
-export const PLATFORM_INDEXES: Array<{ collection: string; keys: Record<string, 1 | -1>; options?: Record<string, unknown> }> = [
-  // usage metering: atomic conditional $inc on {tenant, period}
-  { collection: "aura_usage", keys: { tenant: 1, period: 1 }, options: { unique: true } },
-  // collab Yjs update log: find({room}).sort({seq}), deleteMany({room, seq<})
-  { collection: "aura_collab_updates", keys: { room: 1, seq: 1 }, options: { unique: true } },
-  // share grants: all({grantees}), all({ownerEmail, folder})
-  { collection: "aura_grants", keys: { grantees: 1 } },
-  { collection: "aura_grants", keys: { ownerEmail: 1, folder: 1 } },
-  // SCIM: users all({orgId[, userNameLc]}), all({userNameLc}); groups all({orgId, memberIds}), all({orgId[, displayNameLc]})
-  { collection: "aura_scim_users", keys: { orgId: 1, userNameLc: 1 } },
-  { collection: "aura_scim_users", keys: { userNameLc: 1 } },
-  { collection: "aura_scim_groups", keys: { orgId: 1, memberIds: 1 } },
-  { collection: "aura_scim_groups", keys: { orgId: 1, displayNameLc: 1 } },
-  // SCIM tokens: all({orgId}), all({orgId, tokenId})
-  { collection: "aura_scim_tokens", keys: { orgId: 1, tokenId: 1 } },
-  // agent run audit records: all({ownerEmail})
-  { collection: "aura_agent_runs", keys: { ownerEmail: 1 } },
-  // workflows (server/flowsStore.ts): per-owner flows, newest-first run history, run steps
-  { collection: "aura_flows", keys: { ownerEmail: 1 } },
-  { collection: "aura_flow_runs", keys: { ownerEmail: 1, flowId: 1, startedAt: -1 } },
-  { collection: "aura_flow_steps", keys: { ownerEmail: 1 } },
-];
-// Indexes declared on mongoose schemas (created by mongoose autoIndex on first model use):
-//   notes {userEmail,id} unique · folders {userEmail,id} unique · orgs {id} unique · departments {orgId,id} unique
-//   orgmembers {orgId,email} unique + {email} + {orgId,id} · auditlogs {orgId,timestamp:-1} + {orgId,severity,timestamp:-1} · notev2 {userEmail,id} unique + {userEmail,seq}
-//   notev2counters {userEmail} unique
-
-async function ensureIndexes(m: Mongoose, log: Logger) {
-  const results = await Promise.allSettled(
-    PLATFORM_INDEXES.map((i) => m.connection.collection(i.collection).createIndex(i.keys, i.options ?? {})),
-  );
-  const failed = results.filter((r) => r.status === "rejected");
-  if (failed.length) log.error("index creation failed", { failed: failed.length, error: (failed[0] as PromiseRejectedResult).reason });
-}
-
 export interface DbOptions {
-  uri?: string;
+  /** Neon pooled connection string (DATABASE_URL). */
+  url?: string;
   production: boolean;
   log?: Logger;
-  serverSelectionTimeoutMS?: number;
+  /** Injected client (tests: createTestPostgres()). Skips connecting and the globalThis cache; migrations still run. */
+  client?: SqlClient;
 }
 
-/** Lazily imports mongoose and starts (or reuses) the cached connection. */
-export function connectDb(opts: DbOptions, mongooseMod: Mongoose): DbHandle {
-  const log = opts.log ?? logger;
-  const uri = opts.uri || (opts.production ? "" : "mongodb://127.0.0.1:27017/aura-notes");
-  let cached = g.__auraDb;
+function settle(entry: Cached, connect: () => Promise<SqlClient>, opts: DbOptions, log: Logger) {
+  entry.promise = (async () => {
+    const t = performance.now();
+    try {
+      const c = await connect();
+      await migrate(c);
+      entry.client = c;
+      log.info("postgres connected", { ms: Math.round(performance.now() - t) });
+    } catch (error) {
+      entry.client = null;
+      if (opts.production) log.error("FATAL: Postgres connection failed in production; API requests will answer 503", { error });
+      else log.warn("Postgres unavailable, using local file storage (development only)", { err: (error as Error)?.message });
+    } finally {
+      entry.settled = true;
+    }
+  })();
+}
 
-  if (!uri) {
-    log.error("FATAL: MONGODB_URI is required in production; API requests will answer 503 storage_unavailable");
-    cached = { uri: "", promise: Promise.resolve(), active: false, settled: true };
-  } else if (!cached || cached.uri !== uri) {
-    const entry: Cached = { uri, active: false, promise: Promise.resolve() };
-    entry.promise = (async () => {
-      const t = performance.now();
-      try {
-        mongooseMod.set("strictQuery", false);
-        if (mongooseMod.connection.readyState !== 1) {
-          await mongooseMod.connect(uri, {
-            serverSelectionTimeoutMS: opts.serverSelectionTimeoutMS ?? 3000,
-            maxPoolSize: Number(process.env.MONGODB_POOL_SIZE) || 10,
-            // Serverless: let idle sockets close instead of pinning connections from frozen instances.
-            maxIdleTimeMS: 60_000,
-          });
-        }
-        entry.active = true;
-        log.info("mongodb connected", { ms: Math.round(performance.now() - t) });
-        entry.indexes = ensureIndexes(mongooseMod, log);
-      } catch (error) {
-        entry.active = false;
-        if (opts.production) log.error("FATAL: MongoDB connection failed in production; API requests will answer 503", { error });
-        else log.warn("MongoDB unavailable, using local file storage (development only)", { err: (error as Error)?.message });
-      } finally {
-        entry.settled = true;
-      }
-    })();
-    cached = entry;
+export function connectDb(opts: DbOptions): DbHandle {
+  const log = opts.log ?? logger;
+  let c: Cached;
+
+  if (opts.client) {
+    const client = opts.client;
+    c = { url: "", client: null, settled: false, promise: Promise.resolve() };
+    settle(c, async () => client, opts, log);
+  } else if (!opts.url) {
+    if (opts.production) log.error("FATAL: DATABASE_URL is required in production; API requests will answer 503 storage_unavailable");
+    c = { url: "", client: null, settled: true, promise: Promise.resolve() };
+  } else {
+    const cached = g.__auraDb;
+    if (cached && cached.url === opts.url) c = cached;
+    else {
+      c = { url: opts.url, client: null, settled: false, promise: Promise.resolve() };
+      const url = opts.url;
+      settle(c, () => connectPostgres(url), opts, log);
+      g.__auraDb = c;
+    }
   }
-  g.__auraDb = cached;
-  const c = cached;
 
   return {
-    mongoose: mongooseMod,
     production: opts.production,
-    active: () => c.active && mongooseMod.connection.readyState === 1,
+    sql: () => c.client,
+    active: () => c.client !== null,
     ready: () => c.promise,
-    mode: () => (!c.settled ? "connecting" : c.active && mongooseMod.connection.readyState === 1 ? "mongodb" : opts.production ? "unavailable" : "file"),
+    mode: () => (!c.settled ? "connecting" : c.client ? "postgres" : opts.production ? "unavailable" : "file"),
+    close: async () => {
+      const client = c.client;
+      c.client = null;
+      if (g.__auraDb === c) delete g.__auraDb;
+      await client?.close();
+    },
   };
 }

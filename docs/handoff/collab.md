@@ -1,5 +1,7 @@
 # Handoff: Collaboration (Yjs) and Enterprise (Phase 6)
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 Everything here is additive. Nothing in shared files was edited. Tests: `npx vitest run tests/collab tests/enterprise` (60 passing).
 
 ## What exists

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { SqlClient } from "./pg";
 
 /**
  * Tiny persistence layer shared by the grant store, SCIM directory/tokens, AI policy and usage metering.
@@ -8,8 +9,8 @@ import path from "node:path";
  * One interface, three backends (mirroring api/noteStore.ts):
  *  - MemoryCollection : tests / ephemeral.
  *  - FileCollection   : one JSON file per key (atomic write via rename), safe for a single Node process.
- *  - MongoCollection  : native driver collection; read-modify-write uses optimistic concurrency on `_v`.
- *                       Exercised only against an in-memory fake in tests, NOT a live MongoDB.
+ *  - PgCollection     : one row per document in Postgres `aura_docs` (Neon in production); read-modify-write
+ *                       runs in a transaction with SELECT ... FOR UPDATE. Tested against PGlite (real Postgres).
  *
  * Stored values are flat JSON objects whose keys must not start with "_" (reserved: _id, _v).
  */
@@ -111,8 +112,10 @@ export class MemoryCollection<T extends object> implements DocCollection<T> {
 export class FileCollection<T extends object> implements DocCollection<T> {
   private mu = new KeyedMutex();
   private seq = 0;
-  constructor(private dir: string) {
-    fs.mkdirSync(dir, { recursive: true });
+  private made = false;
+  constructor(private dir: string) {}
+  private ensureDir() {
+    if (!this.made) { fs.mkdirSync(this.dir, { recursive: true }); this.made = true; }
   }
   private file(id: string) {
     return path.join(this.dir, createHash("sha256").update(id).digest("hex") + ".json");
@@ -128,6 +131,7 @@ export class FileCollection<T extends object> implements DocCollection<T> {
   }
   private async write(id: string, value: T) {
     assertFlat(value);
+    this.ensureDir();
     const f = this.file(id);
     const tmp = `${f}.${process.pid}.${++this.seq}.tmp`;
     await fs.promises.writeFile(tmp, JSON.stringify({ id, value }), "utf-8");
@@ -159,7 +163,14 @@ export class FileCollection<T extends object> implements DocCollection<T> {
   }
   async all(filter?: Filter) {
     const out: Array<{ id: string; value: T }> = [];
-    for (const name of await fs.promises.readdir(this.dir)) {
+    let names: string[];
+    try {
+      names = await fs.promises.readdir(this.dir);
+    } catch (e: any) {
+      if (e?.code === "ENOENT") return out; // nothing written yet
+      throw e;
+    }
+    for (const name of names) {
       if (!name.endsWith(".json")) continue;
       let rec: any;
       try {
@@ -189,90 +200,94 @@ export class FileCollection<T extends object> implements DocCollection<T> {
   }
 }
 
-/** Structural view of a native MongoDB collection (no driver import needed). */
-export interface MongoCollLike {
-  findOne(f: Record<string, unknown>): Promise<any>;
-  find(f: Record<string, unknown>): { toArray(): Promise<any[]> };
-  insertOne(doc: Record<string, unknown>): Promise<unknown>;
-  replaceOne(f: Record<string, unknown>, doc: Record<string, unknown>, opts?: Record<string, unknown>): Promise<{ matchedCount?: number }>;
-  deleteOne(f: Record<string, unknown>): Promise<{ deletedCount?: number }>;
+/** JSON filter fragments for one key: equality on a scalar field, or membership when the field is an array. */
+function keyClauses(key: string, value: unknown, params: unknown[]): string {
+  const one = (v: unknown) => {
+    params.push(JSON.stringify({ [key]: v }));
+    const a = params.length;
+    params.push(JSON.stringify({ [key]: [v] }));
+    const b = params.length;
+    return `(value @> $${a}::jsonb OR value @> $${b}::jsonb)`;
+  };
+  if (value && typeof value === "object" && !Array.isArray(value) && "$in" in (value as object)) {
+    const set = (value as { $in: unknown[] }).$in;
+    if (!set.length) return "false";
+    return `(${set.map(one).join(" OR ")})`;
+  }
+  return one(value);
 }
 
-const strip = (d: any) => {
-  const { _id, _v, ...rest } = d;
-  return rest;
-};
+/** Postgres-backed collection: rows of `aura_docs` (collection, id, value jsonb, version uuid). */
+export class PgCollection<T extends object> implements DocCollection<T> {
+  constructor(private sql: SqlClient, private name: string) {}
 
-export class MongoCollection<T extends object> implements DocCollection<T> {
-  /** In-process serialisation removes self-contention; `_v` CAS still protects against other processes. */
-  private mu = new KeyedMutex();
-  constructor(private col: MongoCollLike) {}
   async get(id: string) {
-    const d = await this.col.findOne({ _id: id });
-    return d ? (strip(d) as T) : null;
+    const r = await this.sql.query<{ value: T }>("SELECT value FROM aura_docs WHERE collection = $1 AND id = $2", [this.name, id]);
+    return r.rows[0]?.value ?? null;
   }
   async set(id: string, value: T) {
     assertFlat(value);
-    await this.col.replaceOne({ _id: id }, { ...stripUndefined(value), _id: id, _v: randomUUID() }, { upsert: true });
+    await this.sql.query(
+      `INSERT INTO aura_docs (collection, id, value, version) VALUES ($1, $2, $3::jsonb, $4)
+       ON CONFLICT (collection, id) DO UPDATE SET value = EXCLUDED.value, version = EXCLUDED.version, updated_at = now()`,
+      [this.name, id, JSON.stringify(stripUndefined(value)), randomUUID()],
+    );
   }
   async insertIfAbsent(id: string, value: T) {
     assertFlat(value);
-    try {
-      await this.col.insertOne({ ...stripUndefined(value), _id: id, _v: randomUUID() });
-      return true;
-    } catch (e: any) {
-      if (e?.code === 11000) return false;
-      throw e;
-    }
+    const r = await this.sql.query(
+      `INSERT INTO aura_docs (collection, id, value, version) VALUES ($1, $2, $3::jsonb, $4)
+       ON CONFLICT (collection, id) DO NOTHING RETURNING id`,
+      [this.name, id, JSON.stringify(stripUndefined(value)), randomUUID()],
+    );
+    return r.rows.length > 0;
   }
   async remove(id: string) {
-    return ((await this.col.deleteOne({ _id: id })).deletedCount ?? 0) > 0;
+    const r = await this.sql.query("DELETE FROM aura_docs WHERE collection = $1 AND id = $2 RETURNING id", [this.name, id]);
+    return r.rows.length > 0;
   }
   async all(filter?: Filter) {
-    const docs = await this.col.find(filter ?? {}).toArray();
-    return docs.map((d) => ({ id: String(d._id), value: strip(d) as T }));
+    const params: unknown[] = [this.name];
+    const where = ["collection = $1", ...Object.entries(filter ?? {}).map(([k, v]) => keyClauses(k, v, params))];
+    const r = await this.sql.query<{ id: string; value: T }>(`SELECT id, value FROM aura_docs WHERE ${where.join(" AND ")} ORDER BY id`, params);
+    return r.rows.map((row) => ({ id: row.id, value: row.value }));
   }
-  update(id: string, fn: (cur: T | null) => T | null) {
-    return this.mu.run(id, () => this.casUpdate(id, fn));
-  }
-  private async casUpdate(id: string, fn: (cur: T | null) => T | null): Promise<T | null> {
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const curDoc = await this.col.findOne({ _id: id });
-      const next = fn(curDoc ? (strip(curDoc) as T) : null);
-      if (next === null) {
-        if (!curDoc) return null;
-        const r = await this.col.deleteOne({ _id: id, _v: curDoc._v });
-        if ((r.deletedCount ?? 0) > 0) return null;
-        continue;
-      }
-      assertFlat(next);
-      const doc = { ...stripUndefined(next), _id: id, _v: randomUUID() };
-      if (!curDoc) {
-        try {
-          await this.col.insertOne(doc);
-          return next;
-        } catch (e: any) {
-          if (e?.code === 11000) continue;
-          throw e;
+  async update(id: string, fn: (cur: T | null) => T | null): Promise<T | null> {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const out = await this.sql.tx(async (t) => {
+        const cur = await t.query<{ value: T }>("SELECT value FROM aura_docs WHERE collection = $1 AND id = $2 FOR UPDATE", [this.name, id]);
+        const existing = cur.rows[0]?.value ?? null;
+        const next = fn(existing === null ? null : structuredClone(existing));
+        if (next === null) {
+          if (existing !== null) await t.query("DELETE FROM aura_docs WHERE collection = $1 AND id = $2", [this.name, id]);
+          return { done: true as const, value: null };
         }
-      }
-      const r = await this.col.replaceOne({ _id: id, _v: curDoc._v }, doc);
-      if ((r.matchedCount ?? 0) > 0) return next;
+        assertFlat(next);
+        const json = JSON.stringify(stripUndefined(next));
+        if (existing !== null) {
+          await t.query("UPDATE aura_docs SET value = $3::jsonb, version = $4, updated_at = now() WHERE collection = $1 AND id = $2", [this.name, id, json, randomUUID()]);
+          return { done: true as const, value: next };
+        }
+        // No row to lock yet: a concurrent creator may win the insert; then retry against its row.
+        const ins = await t.query("INSERT INTO aura_docs (collection, id, value, version) VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT (collection, id) DO NOTHING RETURNING id", [this.name, id, json, randomUUID()]);
+        return ins.rows.length ? { done: true as const, value: next } : { done: false as const, value: null };
+      });
+      if (out.done) return out.value;
     }
-    throw new Error("persist: too much contention on " + id);
+    throw new Error(`update contention on ${this.name}/${id}`);
   }
 }
 
 export interface CollectionFactoryOpts {
   /** Root directory of the file backend. */
   dataDir: string;
-  /** Returns the native collection when MongoDB is connected, otherwise null (-> file backend). */
-  mongo?: (name: string) => MongoCollLike | null;
+  /** Returns the Postgres client when the database is connected, otherwise null (-> file backend, dev only). */
+  pg?: () => SqlClient | null;
   /** Force the in-memory backend (tests). */
   memory?: boolean;
 }
 
-/** Collection that picks Mongo vs file per call, like the v2 note store does. */
+/** Collection that picks Postgres vs file per call, like the v2 note store does. */
 export function createCollectionFactory(opts: CollectionFactoryOpts) {
   const cache = new Map<string, DocCollection<any>>();
   return function collection<T extends object>(name: string): DocCollection<T> {
@@ -281,12 +296,12 @@ export function createCollectionFactory(opts: CollectionFactoryOpts) {
     if (opts.memory) col = new MemoryCollection<T>();
     else {
       const file = new FileCollection<T>(path.join(opts.dataDir, name));
-      let mongoWrapped: { raw: MongoCollLike; wrapped: MongoCollection<T> } | null = null;
+      let pgWrapped: { sql: SqlClient; wrapped: PgCollection<T> } | null = null;
       const pick = (): DocCollection<T> => {
-        const raw = opts.mongo?.(name) ?? null;
-        if (!raw) return file;
-        if (!mongoWrapped || mongoWrapped.raw !== raw) mongoWrapped = { raw, wrapped: new MongoCollection<T>(raw) };
-        return mongoWrapped.wrapped;
+        const sql = opts.pg?.() ?? null;
+        if (!sql) return file;
+        if (!pgWrapped || pgWrapped.sql !== sql) pgWrapped = { sql, wrapped: new PgCollection<T>(sql, name) };
+        return pgWrapped.wrapped;
       };
       col = {
         get: (id) => pick().get(id),

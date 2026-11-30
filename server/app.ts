@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Server } from "node:http";
@@ -6,9 +5,10 @@ import express, { type NextFunction, type Request, type RequestHandler, type Res
 import helmet from "helmet";
 import { requireAuth, getUserEmail, readAuthConfig, type AuthConfig } from "./auth";
 import { requireOrgRole, ANY_MEMBER, ORG_ADMINS, BILLING } from "./orgAccess";
-import { FileNoteStore, createMongoNoteStore, type NoteStore } from "./noteStore";
+import { FileNoteStore, createPgNoteStore, type NoteStore } from "./noteStore";
 import { createSyncRouter } from "./syncRoutes";
 import { isDestructiveSync } from "../src/core/sync";
+import type { SqlClient } from "./pg";
 import { createAiRouter } from "./ai/router";
 import { AiRouter } from "../src/ai/router";
 import type { AiPolicy, AiProvider } from "../src/ai/types";
@@ -21,7 +21,8 @@ import type { OrgDirectory } from "./tenancy";
 import { createCollectionFactory } from "./persist";
 import { getTierPermissions } from "../src/lib/tierPermissions";
 import type { DbHandle } from "./db";
-import { createModels } from "./models";
+import { DuplicateMemberError, orgStoreFor, type OrgStore, type Severity } from "./orgStore";
+import { DestructiveSyncError, PgLegacyStore } from "./legacyStore";
 import { addTiming, captureException, logger as defaultLogger, requestContext, timed, type Logger } from "./observability";
 import { apiCachePolicy, compressionMiddleware, jsonErrorHandler, mountBodyParsers, mountRateLimits, serveDist, type RateLimitOptions } from "./httpPerf";
 
@@ -39,7 +40,7 @@ export interface AppOptions {
   /** True on Vercel: no WebSockets, no static hosting, per-instance memory. */
   serverless: boolean;
   db: DbHandle;
-  /** File-backend root (dev only; production requires MongoDB). */
+  /** File-backend root (dev only; production requires Postgres). */
   dataDir: string;
   /** Directory of the legacy per-user JSON files for /api/notes and /api/folders in dev. */
   legacyDir?: string;
@@ -48,7 +49,7 @@ export interface AppOptions {
   log?: Logger;
   accessLog?: boolean;
   rateLimit?: RateLimitOptions;
-  /** Override the caller's org list (tests); defaults to the Mongo membership + org records. */
+  /** Override the caller's org list (tests); defaults to the Postgres membership + org records. */
   myOrgs?: (email: string) => Promise<MyOrg[]>;
 }
 
@@ -65,7 +66,15 @@ export function createApp(o: AppOptions) {
   const env = o.env ?? process.env;
   const log = o.log ?? defaultLogger;
   const { db } = o;
-  const m = createModels(db.mongoose);
+  const pg = () => db.sql();
+  const orgStore = orgStoreFor(pg);
+  /** Callers run behind the orgDb gate (or check db.active()), so the store exists. */
+  const orgs = (): OrgStore => {
+    const s = orgStore();
+    if (!s) throw new Error("org store unavailable: Postgres is not connected");
+    return s;
+  };
+  const NO_ORG_STORE = { error: "org_store_unavailable", detail: "Organizations require Postgres (set DATABASE_URL)" };
   const app = express();
 
   app.set("trust proxy", 1);
@@ -80,14 +89,14 @@ export function createApp(o: AppOptions) {
   mountBodyParsers(app);
   mountRateLimits(app, { serverless: o.serverless, log, ...o.rateLimit });
 
-  // Cold start on serverless: hold API requests until the (cached) Mongo connect attempt settled, so the
+  // Cold start on serverless: hold API requests until the (cached) Postgres connect + migrate attempt settled, so the
   // first requests never fall through to the file backend. Resolved promise => no cost when warm.
   const waitForDb: RequestHandler = (req, res, next) => {
     if (req.path === "/health") return next();
     const t = performance.now();
     db.ready().then(() => {
       addTiming("db-connect", performance.now() - t);
-      if (db.mode() === "unavailable") return void res.status(503).json({ error: "storage_unavailable", detail: "MongoDB is not configured or unreachable" });
+      if (db.mode() === "unavailable") return void res.status(503).json({ error: "storage_unavailable", detail: "Postgres is not configured or unreachable (DATABASE_URL)" });
       next();
     }, next);
   };
@@ -106,10 +115,7 @@ export function createApp(o: AppOptions) {
 
   // ── Org authorisation + platform services ─────────────────────────────────
   const orgDeps = {
-    getRole: async (orgId: string, email: string) => {
-      const mem: any = await m.OrgMember.findOne({ orgId, email: email.toLowerCase() }).lean();
-      return mem ? mem.orgRole : null;
-    },
+    getRole: (orgId: string, email: string) => orgs().roleOf(orgId, email),
     available: () => db.active(),
     production: o.production,
   };
@@ -121,36 +127,32 @@ export function createApp(o: AppOptions) {
   const orgDirectory: OrgDirectory = {
     available: () => db.active(),
     memberships: async (email) => {
-      const ms: any[] = await m.OrgMember.find({ email }).lean();
+      const ms = await orgs().membershipsOf(email);
       if (!ms.length) return [];
-      const orgs: any[] = await m.Org.find({ id: { $in: ms.map((x) => x.orgId) } }, { id: 1, tier: 1 }).lean();
-      const tierOf = new Map(orgs.map((x) => [x.id, x.tier]));
+      const tierOf = new Map((await orgs().orgsByIds(ms.map((x) => x.orgId))).map((x) => [x.id, x.tier]));
       return ms.filter((x) => tierOf.has(x.orgId)).map((x) => ({ orgId: x.orgId, tier: tierOfOrg(tierOf.get(x.orgId)), role: x.orgRole }));
     },
     orgTier: async (orgId) => {
-      const x: any = await m.Org.findOne({ id: orgId }, { tier: 1 }).lean();
+      const x = await orgs().getOrg(orgId);
       return x ? tierOfOrg(x.tier) : null;
     },
-    memberEmails: async (orgId) => ((await m.OrgMember.find({ orgId }, { email: 1 }).lean()) as any[]).map((x) => String(x.email).toLowerCase()),
-    removeMember: async (orgId, email) => {
-      // Owners are immutable here, same rule as DELETE /api/org/:orgId/member/:memberId.
-      const r: any = await m.OrgMember.deleteOne({ orgId, email, isOwner: { $ne: true } });
-      return (r?.deletedCount ?? 0) > 0;
-    },
+    memberEmails: async (orgId) => (await orgs().membersOf(orgId)).map((x) => String(x.email).toLowerCase()),
+    // Owners are immutable here, same rule as DELETE /api/org/:orgId/member/:memberId.
+    removeMember: (orgId, email) => orgs().removeByEmail(orgId, email),
   };
   const defaultAiPolicy: AiPolicy = parseDefaultPolicy(env.AURA_AI_POLICY);
-  const mongoColl = (name: string) => (db.active() ? (db.mongoose.connection.collection(`aura_${name}`) as any) : null);
   const platform = createPlatform({
     dataDir: path.join(o.dataDir, "platform"),
-    mongo: mongoColl,
+    pg,
     production: o.production,
     orgs: orgDirectory,
     shareSecret: env.SHARE_LINK_SECRET,
     defaultAiPolicy,
     scimBaseUrl: env.SCIM_BASE_URL || undefined,
     audit: (orgId, email, action, resource, meta) => {
-      if (db.active() && orgId) {
-        m.AuditLog.create({ id: `audit-${crypto.randomUUID()}`, orgId, userEmail: email, action, resource, metadata: meta }).catch(() => undefined);
+      const store = orgId ? orgStore() : null;
+      if (store && orgId) {
+        store.appendAudit({ orgId, userEmail: email, action, resource, metadata: meta }).catch((error) => log.warn("audit write failed", { error }));
       } else {
         log.info("audit", { audit: action, resource, orgId, by: email });
       }
@@ -174,24 +176,23 @@ export function createApp(o: AppOptions) {
   };
   // Account-synced preferences (onboarding, Aura mode, theme, flags, smart folders). Behind the /api auth middleware.
   app.use("/api/me", createPreferencesRouter({
-    store: createPreferencesStore({ dataDir: path.join(o.dataDir, "platform"), mongo: mongoColl }),
+    store: createPreferencesStore({ dataDir: path.join(o.dataDir, "platform"), pg }),
   }));
 
   // GET /api/me/orgs: the caller's memberships, straight from the membership store (no inference from /api/usage).
   const listMyOrgs = o.myOrgs ?? (async (email: string): Promise<MyOrg[]> => {
-    const ms: any[] = await m.OrgMember.find({ email: email.toLowerCase() }, { orgId: 1, orgRole: 1 }).lean();
+    const ms = await orgs().membershipsOf(email);
     if (!ms.length) return [];
-    const orgs: any[] = await m.Org.find({ id: { $in: ms.map((x) => x.orgId) } }, { id: 1, name: 1, tier: 1 }).lean();
-    const byId = new Map(orgs.map((x) => [x.id, x]));
+    const byId = new Map((await orgs().orgsByIds(ms.map((x) => x.orgId))).map((x) => [x.id, x]));
     return ms
       .filter((x) => byId.has(x.orgId))
-      .map((x) => ({ id: x.orgId, name: String(byId.get(x.orgId).name), role: x.orgRole, tier: tierOfOrg(byId.get(x.orgId).tier) as MyOrg["tier"] }))
+      .map((x) => ({ id: x.orgId, name: String(byId.get(x.orgId)!.name), role: x.orgRole, tier: tierOfOrg(byId.get(x.orgId)!.tier) as MyOrg["tier"] }))
       .sort((a, b) => a.name.localeCompare(b.name));
   });
   app.get("/api/me/orgs", async (req, res) => {
     const email = getUserEmail(req);
     if (!email) return res.status(401).json({ error: "Authentication required" });
-    if (!o.myOrgs && !db.active()) return res.status(503).json({ error: "org_store_unavailable", detail: "Organizations require MongoDB (set MONGODB_URI)" });
+    if (!o.myOrgs && !db.active()) return res.status(503).json(NO_ORG_STORE);
     try {
       res.json({ orgs: await timed("store", () => listMyOrgs(email)) });
     } catch (err) {
@@ -199,13 +200,12 @@ export function createApp(o: AppOptions) {
     }
   });
 
-  // ── Org admin API (MongoDB only: there is no file-backed org directory) ───
-  const orgDb: RequestHandler = (_req, res, next) =>
-    db.active() ? next() : void res.status(503).json({ error: "org_store_unavailable", detail: "Organizations require MongoDB (set MONGODB_URI)" });
+  // ── Org admin API (Postgres only: there is no file-backed org directory) ───
+  const orgDb: RequestHandler = (_req, res, next) => (db.active() ? next() : void res.status(503).json(NO_ORG_STORE));
 
   app.get("/api/org/:orgId", orgDb, asMember, (req, res) => {
-    m.Org.findOne({ id: req.params.orgId }).lean()
-      .then((org: any) => (org ? res.json({ org }) : res.status(404).json({ error: "Org not found" })))
+    orgs().getOrg(req.params.orgId)
+      .then((org) => (org ? res.json({ org }) : res.status(404).json({ error: "Org not found" })))
       .catch(fail(res, "Failed to fetch org"));
   });
 
@@ -213,20 +213,17 @@ export function createApp(o: AppOptions) {
     const { name, domain, tier } = req.body ?? {};
     const ownerEmail = getUserEmail(req); // identity comes from the token, never the body
     if (typeof name !== "string" || !name.trim() || name.length > 120) return res.status(400).json({ error: "Valid org name required" });
-    const id = `org-${crypto.randomUUID()}`;
     const safeTier = ["personal", "team"].includes(tier) ? tier : "team"; // enterprise is granted via billing, not self-service
     try {
-      const org = new m.Org({ id, name: name.trim(), domain, tier: safeTier, ownerId: ownerEmail, ownerEmail });
-      await org.save();
-      await new m.OrgMember({ id: `member-${crypto.randomUUID()}`, orgId: id, email: ownerEmail, orgRole: "OrgOwner", isOwner: true }).save();
-      return res.status(201).json({ org: org.toObject() });
+      const org = await orgs().createOrg({ name: name.trim(), domain: typeof domain === "string" ? domain : undefined, tier: safeTier, ownerEmail });
+      return res.status(201).json({ org });
     } catch (err) {
       fail(res, "Failed to create org")(err);
     }
   });
 
   app.get("/api/org/:orgId/members", orgDb, asMember, (req, res) => {
-    m.OrgMember.find({ orgId: req.params.orgId }).lean().then((members: any[]) => res.json({ members }), fail(res, "Failed to fetch members"));
+    orgs().membersOf(req.params.orgId).then((members) => res.json({ members }), fail(res, "Failed to fetch members"));
   });
 
   app.post("/api/org/:orgId/invite", orgDb, asAdmin, async (req, res) => {
@@ -237,15 +234,11 @@ export function createApp(o: AppOptions) {
     }
     const inviteRole = ["OrgAdmin", "BillingAdmin", "DeptLead", "Member"].includes(role) ? role : "Member"; // admins may not mint owners
     try {
-      const created = await Promise.all(
-        (emails as string[]).map(async (email) => {
-          const mem = new m.OrgMember({ id: `member-${crypto.randomUUID()}`, orgId, email: email.toLowerCase(), orgRole: inviteRole });
-          await mem.save();
-          return mem.toObject();
-        }),
-      );
+      const created = await orgs().invite(orgId, emails as string[], inviteRole);
       return res.status(201).json({ invited: created });
     } catch (err) {
+      // The old {orgId,email} unique index rejected existing members with a 500; now the invite is atomic (nothing is created) and says why.
+      if (err instanceof DuplicateMemberError) return res.status(409).json({ error: "Failed to invite members", detail: `${err.email} is already a member` });
       fail(res, "Failed to invite members")(err);
     }
   });
@@ -256,8 +249,7 @@ export function createApp(o: AppOptions) {
     if (!["OrgAdmin", "BillingAdmin", "DeptLead", "Member"].includes(role)) return res.status(400).json({ error: "Invalid role" });
     try {
       // Owners are immutable here; ownership transfer needs its own flow.
-      const r: any = await m.OrgMember.updateOne({ orgId, id: memberId, isOwner: { $ne: true } }, { $set: { orgRole: role } });
-      if (!r?.matchedCount) return res.status(404).json({ error: "Member not found" });
+      if (!(await orgs().setRole(orgId, memberId, role))) return res.status(404).json({ error: "Member not found" });
       return res.json({ success: true, memberId, role });
     } catch (err) {
       fail(res, "Failed to update member role")(err);
@@ -266,8 +258,7 @@ export function createApp(o: AppOptions) {
 
   app.delete("/api/org/:orgId/member/:memberId", orgDb, asAdmin, async (req, res) => {
     try {
-      const r: any = await m.OrgMember.deleteOne({ orgId: req.params.orgId, id: req.params.memberId, isOwner: { $ne: true } });
-      if (!r?.deletedCount) return res.status(404).json({ error: "Member not found" });
+      if (!(await orgs().removeById(req.params.orgId, req.params.memberId))) return res.status(404).json({ error: "Member not found" });
       return res.json({ success: true });
     } catch (err) {
       fail(res, "Failed to remove member")(err);
@@ -275,16 +266,16 @@ export function createApp(o: AppOptions) {
   });
 
   app.get("/api/org/:orgId/departments", orgDb, asMember, (req, res) => {
-    m.Dept.find({ orgId: req.params.orgId }).lean().then((departments: any[]) => res.json({ departments }), fail(res, "Failed to fetch departments"));
+    orgs().departmentsOf(req.params.orgId).then((departments) => res.json({ departments }), fail(res, "Failed to fetch departments"));
   });
 
   app.post("/api/org/:orgId/departments", orgDb, asAdmin, async (req, res) => {
     const { name, icon, color, leadEmail } = req.body ?? {};
     if (typeof name !== "string" || !name.trim() || name.length > 120) return res.status(400).json({ error: "Valid department name required" });
     try {
-      const dept = new m.Dept({ id: `dept-${crypto.randomUUID()}`, orgId: req.params.orgId, name: name.trim(), icon: icon || "🏢", color: color || "#6366f1", leadEmail });
-      await dept.save();
-      return res.status(201).json({ department: dept.toObject() });
+      const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+      const department = await orgs().createDepartment(req.params.orgId, { name: name.trim(), icon: str(icon), color: str(color), leadEmail: str(leadEmail) });
+      return res.status(201).json({ department });
     } catch (err) {
       fail(res, "Failed to create department")(err);
     }
@@ -294,13 +285,9 @@ export function createApp(o: AppOptions) {
     const page = Math.max(1, parseInt((req.query.page as string) || "1") || 1);
     const limit = Math.min(200, Math.max(1, parseInt((req.query.limit as string) || "50") || 50));
     const severity = req.query.severity;
-    const filter: Record<string, unknown> = { orgId: req.params.orgId };
-    if (typeof severity === "string" && ["info", "warning", "critical"].includes(severity)) filter.severity = severity;
+    const sev = typeof severity === "string" && ["info", "warning", "critical"].includes(severity) ? (severity as Severity) : undefined;
     try {
-      const [logs, total] = await Promise.all([
-        m.AuditLog.find(filter).sort({ timestamp: -1 }).skip((page - 1) * limit).limit(limit).lean(),
-        m.AuditLog.countDocuments(filter),
-      ]);
+      const { logs, total } = await orgs().auditLogs(req.params.orgId, { severity: sev, page, limit });
       return res.json({ logs, total, page, limit });
     } catch (err) {
       fail(res, "Failed to fetch audit logs")(err);
@@ -312,10 +299,7 @@ export function createApp(o: AppOptions) {
   const PLAN_NAMES: Record<string, string> = { personal: "Personal", team: "Team", enterprise: "Enterprise" };
   app.get("/api/org/:orgId/billing", orgDb, asBilling, async (req, res) => {
     try {
-      const [org, usedSeats]: [any, number] = await Promise.all([
-        m.Org.findOne({ id: req.params.orgId }).lean(),
-        m.OrgMember.countDocuments({ orgId: req.params.orgId }),
-      ]);
+      const [org, usedSeats] = await Promise.all([orgs().getOrg(req.params.orgId), orgs().countMembers(req.params.orgId)]);
       if (!org) return res.status(404).json({ error: "Org not found" });
       const tier = tierOfOrg(org.tier);
       const limits = getTierPermissions(tier as any);
@@ -330,10 +314,18 @@ export function createApp(o: AppOptions) {
     }
   });
 
-  // ── Per-note sync API (v2): Mongo when connected, otherwise (dev) atomic per-user files ──
+  // ── Per-note sync API (v2): Postgres when connected, otherwise (dev) atomic per-user files ──
   const fileNoteStore = o.production ? null : new FileNoteStore(o.dataDir);
-  const mongoNoteStore = createMongoNoteStore(db.mongoose);
-  const pick = () => (db.active() || !fileNoteStore ? mongoNoteStore : fileNoteStore);
+  let pgNotes: { sql: SqlClient; store: NoteStore } | null = null;
+  const pick = (): NoteStore => {
+    const sql = db.sql();
+    if (sql) {
+      if (!pgNotes || pgNotes.sql !== sql) pgNotes = { sql, store: createPgNoteStore(sql) };
+      return pgNotes.store;
+    }
+    if (fileNoteStore) return fileNoteStore;
+    throw new Error("storage_unavailable: Postgres is not connected"); // production: waitForDb answers 503 first
+  };
   const v2Store: NoteStore = {
     changes: (...a) => timed("store", () => pick().changes(...a)),
     put: (...a) => timed("store", () => pick().put(...a)),
@@ -344,7 +336,14 @@ export function createApp(o: AppOptions) {
   // Grantee access to shared notes: GET /api/v2/shares/note/:key/content, POST /api/v2/shares/with-me/leave.
   app.use("/api/v2/shares", createSharedNoteRouter({ grants: platform.grants, access: platform.accessChecker, notes: v2Store }));
 
-  // ── Legacy whole-set REST (folders still use it). Dev without Mongo: per-user JSON files. ──
+  // ── Legacy whole-set REST (folders still use it). Postgres when connected; dev without it: per-user JSON files. ──
+  let pgLegacy: { sql: SqlClient; store: PgLegacyStore } | null = null;
+  const legacyPg = (): PgLegacyStore | null => {
+    const sql = db.sql();
+    if (!sql) return null;
+    if (!pgLegacy || pgLegacy.sql !== sql) pgLegacy = { sql, store: new PgLegacyStore(sql) };
+    return pgLegacy.store;
+  };
   const legacyDir = o.legacyDir ?? process.cwd();
   const suffixOf = (email: string) => {
     const s = email.trim().toLowerCase().replace(/[^a-z0-9]/g, "-");
@@ -366,11 +365,12 @@ export function createApp(o: AppOptions) {
     await fs.promises.rename(tmp, f);
   };
 
-  const legacyRoutes = (kind: "notes" | "folders", Model: any) => {
+  const legacyRoutes = (kind: "notes" | "folders") => {
     app.get(`/api/${kind}`, async (req, res) => {
       const email = getUserEmail(req);
       try {
-        const rows = db.active() ? await timed("store", () => Model.find({ userEmail: email }, { _id: 0, __v: 0, userEmail: 0 }).lean()) : await readLegacy(kind, email);
+        const store = legacyPg();
+        const rows = store ? await timed("store", () => store.list(kind, email)) : await readLegacy(kind, email);
         res.json({ [kind]: rows });
       } catch (err) {
         fail(res, `Failed to fetch ${kind}`)(err);
@@ -384,38 +384,32 @@ export function createApp(o: AppOptions) {
       const incomingIds = rows.map((n: any) => n?.id).filter((i: unknown): i is string => typeof i === "string");
       try {
         // Safety net: this endpoint replaces the whole set, so refuse wholesale deletions.
-        const existingIds: string[] = db.active()
-          ? await Model.find({ userEmail: email }).distinct("id")
-          : (await readLegacy(kind, email)).map((n: any) => n.id);
-        if (isDestructiveSync(existingIds, incomingIds)) {
-          return res.status(409).json({ error: `Refusing destructive sync: payload would delete most or all stored ${kind}.` });
-        }
-        if (db.active()) {
-          await timed("store", async () => {
-            await Model.deleteMany({ userEmail: email, id: { $nin: incomingIds } });
-            if (rows.length) {
-              await Model.bulkWrite(rows.map((row: any) => ({
-                updateOne: { filter: { userEmail: email, id: row.id }, update: { $set: { ...row, userEmail: email } }, upsert: true },
-              })), { ordered: false });
-            }
-          });
+        // On Postgres the guard is re-checked inside the replace transaction (DestructiveSyncError).
+        const store = legacyPg();
+        if (store) {
+          await timed("store", () => store.replace(kind, email, rows));
         } else {
+          const existingIds = (await readLegacy(kind, email)).map((n: any) => n.id);
+          if (isDestructiveSync(existingIds, incomingIds)) throw new DestructiveSyncError();
           await writeLegacy(kind, email, rows);
         }
         res.json({ success: true, count: rows.length });
       } catch (err) {
+        if (err instanceof DestructiveSyncError) {
+          return res.status(409).json({ error: `Refusing destructive sync: payload would delete most or all stored ${kind}.` });
+        }
         fail(res, `Failed to save ${kind}`)(err);
       }
     });
   };
-  legacyRoutes("notes", m.Note);
-  legacyRoutes("folders", m.Folder);
+  legacyRoutes("notes");
+  legacyRoutes("folders");
 
   app.get("/api/health", (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json({
       status: "online",
-      database: db.mode() === "mongodb" ? "mongodb" : db.mode() === "file" ? "json_file" : db.mode(),
+      database: db.mode() === "postgres" ? "postgres" : db.mode() === "file" ? "json_file" : db.mode(),
       geminiStatus: !!env.GEMINI_API_KEY,
       nodeEnv: env.NODE_ENV || "development",
       uptime: process.uptime(),
@@ -473,11 +467,11 @@ export function createApp(o: AppOptions) {
     }
   });
 
-  // ── Agent run audit records: per user, persisted in the platform store (Mongo aura_agent_runs). ──
+  // ── Agent run audit records: per user, persisted in the platform store (Postgres aura_docs "agent_runs"). ──
   // Per-user workflows + run history (behind /api auth). Clients fall back to local-only when this is absent.
-  app.use("/api/flows", createFlowsRouter({ dataDir: path.join(o.dataDir, "platform"), mongo: mongoColl }));
+  app.use("/api/flows", createFlowsRouter({ dataDir: path.join(o.dataDir, "platform"), pg }));
 
-  const agentRuns = createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), mongo: mongoColl })<{
+  const agentRuns = createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg })<{
     ownerEmail: string; orgId: string | null; runId: string; createdAt: number; run: Record<string, unknown>;
   }>("agent_runs");
   const MAX_RUNS_PER_USER = 100;
@@ -586,13 +580,14 @@ export function createApp(o: AppOptions) {
 
   /** Long-lived Node host only: attach the realtime collaboration WebSocket host. Imports ws/yjs lazily. */
   async function startCollab(server: Server) {
-    await db.ready(); // choose the doc store once, after we know whether MongoDB is up
-    const [{ attachCollabServer }, { FileDocStore, MongoDocStore }] = await Promise.all([import("./collab/server"), import("./collab/docStore")]);
+    await db.ready(); // choose the doc store once, after we know whether Postgres is up
+    const [{ attachCollabServer }, { FileDocStore, PgDocStore }] = await Promise.all([import("./collab/server"), import("./collab/docStore")]);
     const origins = (env.COLLAB_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean);
     if (!origins.length && o.production) log.warn("COLLAB_ALLOWED_ORIGINS is not set: any Origin may open a collab socket (auth is still required)");
+    const sql = db.sql();
     return attachCollabServer(server, {
-      store: db.active()
-        ? new MongoDocStore(db.mongoose.connection.collection("aura_collab_updates") as any)
+      store: sql
+        ? new PgDocStore(sql)
         : new FileDocStore(env.COLLAB_DATA_DIR || path.join(process.cwd(), ".collab-data")),
       access: platform.accessChecker,
       // Live edits are written back to the owner's note (debounced; never from an empty/unseeded room).

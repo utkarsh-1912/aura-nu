@@ -124,20 +124,72 @@ export function Menu({
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<React.CSSProperties | null>(null);
+
+  // The list is portalled to <body> with fixed positioning so scroll containers and overflow:hidden
+  // cards can never clip it. It flips above the trigger when there is not enough room below and is
+  // clamped inside the viewport horizontally.
+  const place = React.useCallback(() => {
+    const anchor = root.current?.getBoundingClientRect();
+    const el = list.current;
+    if (!anchor) return;
+    const w = el?.offsetWidth ?? 176;
+    const h = el?.offsetHeight ?? 0;
+    const gap = 4;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const spaceBelow = vh - anchor.bottom - gap - 8;
+    const spaceAbove = anchor.top - gap - 8;
+    const openUp = h > spaceBelow && spaceAbove > spaceBelow;
+    let left = align === "end" ? anchor.right - w : anchor.left;
+    left = Math.max(8, Math.min(left, vw - w - 8));
+    const maxHeight = Math.max(120, openUp ? spaceAbove : spaceBelow);
+    setPos(openUp
+      ? { position: "fixed", left, bottom: vh - anchor.top + gap, maxHeight }
+      : { position: "fixed", left, top: anchor.bottom + gap, maxHeight });
+  }, [align]);
+
+  React.useLayoutEffect(() => {
+    if (!open) { setPos(null); return; }
+    place();
+    const raf = requestAnimationFrame(place); // re-measure once the list has its real size
+    return () => cancelAnimationFrame(raf);
+  }, [open, place]);
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!root.current?.contains(t) && !list.current?.contains(t)) setOpen(false);
+    };
+    // Close when anything scrolls underneath (the anchor moved) or the window resizes.
+    const onScroll = (e: Event) => { if (!list.current?.contains(e.target as Node)) setOpen(false); };
+    const onResize = () => setOpen(false);
     document.addEventListener("mousedown", onDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
     list.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
-    return () => document.removeEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
   }, [open]);
 
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) (root.current?.querySelector("button") as HTMLElement | null)?.focus();
+  };
+
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") { setOpen(false); (root.current?.querySelector("button") as HTMLElement | null)?.focus(); return; }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    if (e.key === "Escape") { e.stopPropagation(); close(true); return; }
+    if (e.key === "Tab") { close(false); return; }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
     const els = Array.from(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? []);
+    if (!els.length) return;
+    if (e.key === "Home") return els[0].focus();
+    if (e.key === "End") return els[els.length - 1].focus();
     const i = els.indexOf(document.activeElement as HTMLElement);
     els[(i + (e.key === "ArrowDown" ? 1 : -1) + els.length) % els.length]?.focus();
   };
@@ -145,39 +197,43 @@ export function Menu({
   return (
     <div ref={root} className="relative inline-block" onKeyDown={onKey}>
       {trigger({ open, toggle: () => setOpen((o) => !o), props: { "aria-haspopup": "menu", "aria-expanded": open, onClick: () => setOpen((o) => !o) } })}
-      {open && (
-        <div
-          ref={list}
-          role="menu"
-          className={cn(
-            "absolute z-50 mt-1 min-w-[10rem] rounded-lg border border-line bg-raised p-1 shadow-pop",
-            align === "end" ? "right-0" : "left-0",
-            className,
-          )}
-        >
-          {items.map((it, i) =>
-            it === "separator" ? (
-              <div key={`s${i}`} role="separator" className="my-1 h-px bg-line" />
-            ) : (
-              <button
-                key={it.id}
-                role="menuitem"
-                disabled={it.disabled}
-                onClick={() => { setOpen(false); it.onSelect(); }}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-md px-2 h-8 text-left text-[13px] outline-none",
-                  "focus:bg-hover hover:bg-hover disabled:opacity-40",
-                  it.danger ? "text-danger" : "text-fg",
-                )}
-              >
-                {it.icon && <span className="flex text-fg-muted">{it.icon}</span>}
-                <span className="flex-1 truncate">{it.label}</span>
-                {it.shortcut && <span className="text-[11px] text-fg-subtle">{it.shortcut}</span>}
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={list}
+            role="menu"
+            onKeyDown={onKey}
+            style={pos ?? { position: "fixed", visibility: "hidden", top: 0, left: 0 }}
+            className={cn(
+              "z-[80] min-w-[11rem] overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-pop",
+              className,
+            )}
+          >
+            {items.map((it, i) =>
+              it === "separator" ? (
+                <div key={`s${i}`} role="separator" className="my-1 h-px bg-line" />
+              ) : (
+                <button
+                  key={it.id}
+                  type="button"
+                  role="menuitem"
+                  disabled={it.disabled}
+                  onClick={() => { close(true); it.onSelect(); }}
+                  className={cn(
+                    "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] outline-none max-md:h-10",
+                    "focus:bg-hover hover:bg-hover disabled:opacity-40",
+                    it.danger ? "text-danger" : "text-fg",
+                  )}
+                >
+                  {it.icon && <span className={cn("flex", it.danger ? "text-danger" : "text-fg-muted")}>{it.icon}</span>}
+                  <span className="flex-1 truncate">{it.label}</span>
+                  {it.shortcut && <span className="text-[11px] text-fg-subtle">{it.shortcut}</span>}
+                </button>
+              ),
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -47,7 +47,7 @@ function device(store: MemoryNoteStore, opts: { storage?: SyncStorage; legacy?: 
 }
 
 describe("toSyncInput", () => {
-  it("is deterministic and strips legacy/Mongo extras", () => {
+  it("is deterministic and strips legacy store extras", () => {
     const a = toSyncInput({ id: "a", title: "x", content: "one two", _id: "o", __v: 1, userEmail: "v@x.io" });
     expect(a).not.toHaveProperty("_id");
     expect(a).not.toHaveProperty("userEmail");
@@ -100,7 +100,7 @@ describe("adoptNewerEntries (stale cache guard)", () => {
 });
 
 describe("unionLegacy", () => {
-  it("imports missing and newer notes, strips Mongo fields, and is idempotent", () => {
+  it("imports missing and newer notes, strips legacy store fields, and is idempotent", () => {
     const cur = [mk("a")];
     const legacy = [{ ...mk("a", { updatedAt: "2026-05-01T00:00:00.000Z", title: "srv" }), _id: "x", userEmail: "u" }, mk("b")];
     const out = unionLegacy(cur, legacy);

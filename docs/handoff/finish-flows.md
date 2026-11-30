@@ -1,5 +1,7 @@
 # Handoff: workflows completion (area = flows)
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 ## What changed
 - **Server** `server/flowsStore.ts` + `server/flowsRoutes.ts`: `createFlowsRouter(deps)` gives per-user `/api/flows` CRUD with a version history (20 max), `rev` optimistic concurrency (409 `rev_conflict` returns the server copy), structural validation, size limits (graph 90 KB, run 120 KB, steps 400 KB, 200 flows), and run history (`PUT /runs/:id` upsert, `GET /runs?flowId&limit&before` newest first with a cursor, `GET`/`DELETE /runs/:id`, 300 runs per user retention). Storage uses `server/persist.ts`: Mongo `aura_flows`, `aura_flow_runs`, `aura_flow_steps` when connected, file collections in dev. Tests are in `tests/server/flows.test.ts` and cover 401, cross-user isolation, the file backend, pagination and retention.
 - **Client sync**: `FlowLibrary.sync(api)` and `SyncedRunStore` keep localStorage as an offline cache. Old flows with no `rev` are uploaded once. On a conflict the server copy wins and the local edits become a disabled "(conflicted copy)" flow. `FlowSync` runs the sync with a debounce, on the `online` event, and retries every 60 s. `session.ts` keeps one library, run store and MCP manager per user per tab, shared by Studio and `useFlowTriggers`. Runs that came from another device are read-only and are never resumed on this one.

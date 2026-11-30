@@ -1,5 +1,7 @@
 # Finish: account-synced preferences
 
+> **Storage update (2026-11-30):** the server moved from MongoDB to Neon Postgres (`DATABASE_URL`, pooled URL). MongoDB, mongoose and `MONGODB_URI` mentions below are historical; see docs/architecture.md#storage.
+
 What's synced: the onboarding record, Aura mode, light/dark theme, `aura-flag-*` feature flags and smart folders. A returning user on a new device skips onboarding and gets their setup back.
 
 ## Lead to-dos

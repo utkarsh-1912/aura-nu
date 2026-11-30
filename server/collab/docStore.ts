@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import type { SqlClient } from "../pg";
 
 /**
  * Persistence for Yjs documents as an append-only update log plus compaction.
@@ -82,35 +83,35 @@ export class FileDocStore implements DocStore {
   }
 }
 
-/** Minimal structural view of a Mongo collection so this file needs no driver import. */
-export interface MongoCollectionLike {
-  find(q: Record<string, unknown>): { sort(s: Record<string, 1 | -1>): { toArray(): Promise<any[]> } };
-  insertOne(doc: Record<string, unknown>): Promise<unknown>;
-  deleteMany(q: Record<string, unknown>): Promise<unknown>;
-}
-
 /**
- * Mongo adapter. UNTESTED against a live MongoDB (only the interface shape is unit-testable).
- * Docs: { room, seq, data: Buffer }. Needs a unique index on { room: 1, seq: 1 }.
- * Compaction inserts the snapshot at seq = max+1 then deletes lower seqs, so a crash between the two
- * steps leaves redundant-but-correct data (Yjs updates are idempotent).
+ * Postgres adapter on `aura_collab_updates` (room, seq, data bytea), primary key (room, seq).
+ * append takes the next seq for the room inside a transaction (a per-room advisory lock serialises
+ * concurrent appenders, the primary key is the backstop). compact inserts the snapshot at max+1 and deletes
+ * every older row in the same transaction, so readers see either the old log or the snapshot, never neither.
  */
-export class MongoDocStore implements DocStore {
-  constructor(private col: MongoCollectionLike) {}
+export class PgDocStore implements DocStore {
+  constructor(private sql: SqlClient) {}
   async load(room: string) {
-    const rows = await this.col.find({ room }).sort({ seq: 1 }).toArray();
-    return rows.map((r) => new Uint8Array(r.data.buffer ?? r.data));
+    const r = await this.sql.query<{ data: Uint8Array }>("SELECT data FROM aura_collab_updates WHERE room = $1 ORDER BY seq", [room]);
+    return r.rows.map((row) => new Uint8Array(row.data));
   }
-  private async lastSeq(room: string) {
-    const rows = await this.col.find({ room }).sort({ seq: -1 }).toArray();
-    return rows.length ? (rows[0].seq as number) : 0;
+  private async insertNext(t: SqlClient, room: string, data: Uint8Array): Promise<number> {
+    await t.query("SELECT pg_advisory_xact_lock(hashtext('aura_collab:' || $1))", [room]);
+    const r = await t.query<{ seq: string | number }>(
+      `INSERT INTO aura_collab_updates (room, seq, data)
+       SELECT $1, COALESCE(MAX(seq), 0) + 1, $2 FROM aura_collab_updates WHERE room = $1
+       RETURNING seq`,
+      [room, Buffer.from(data)],
+    );
+    return Number(r.rows[0].seq);
   }
   async append(room: string, update: Uint8Array) {
-    await this.col.insertOne({ room, seq: (await this.lastSeq(room)) + 1, data: Buffer.from(update) });
+    await this.sql.tx((t) => this.insertNext(t, room, update));
   }
   async compact(room: string, snapshot: Uint8Array) {
-    const seq = (await this.lastSeq(room)) + 1;
-    await this.col.insertOne({ room, seq, data: Buffer.from(snapshot) });
-    await this.col.deleteMany({ room, seq: { $lt: seq } });
+    await this.sql.tx(async (t) => {
+      const seq = await this.insertNext(t, room, snapshot);
+      await t.query("DELETE FROM aura_collab_updates WHERE room = $1 AND seq < $2", [room, seq]);
+    });
   }
 }

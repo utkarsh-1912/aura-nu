@@ -1,11 +1,12 @@
 /**
  * Per-user workflow storage: flows (draft graph + version history) and run records.
  *
- * Backends come from server/persist.ts: Mongo (`aura_flows`, `aura_flow_runs`, `aura_flow_steps`) when
+ * Backends come from server/persist.ts: Postgres `aura_docs` (collections flows, flow_runs, flow_steps) when
  * connected, an atomic file store under `<dataDir>/flows*` in development, memory in tests.
  * Every key and every filter includes the owner email, so one user can never address another's data.
  */
-import { createCollectionFactory, type DocCollection, type MongoCollLike } from "./persist";
+import { createCollectionFactory, type DocCollection } from "./persist";
+import type { SqlClient } from "./pg";
 
 export const FLOW_LIMITS = {
   /** Serialized graph size. Requests stay under the default 100 KB body limit. */
@@ -49,7 +50,8 @@ export interface StepsDoc { ownerEmail: string; runId: string; steps: unknown[] 
 
 export interface FlowsStoreOpts {
   dataDir?: string;
-  mongo?: (name: string) => MongoCollLike | null;
+  /** Postgres client when connected (Neon), else null -> file backend. */
+  pg?: () => SqlClient | null;
   memory?: boolean;
   now?: () => number;
   limits?: Partial<FlowLimits>;
@@ -71,7 +73,7 @@ export class FlowsStore {
   private now: () => number;
 
   constructor(o: FlowsStoreOpts = {}) {
-    const col = createCollectionFactory({ dataDir: o.dataDir ?? ".aura-data/platform", mongo: o.mongo, memory: o.memory ?? !o.dataDir });
+    const col = createCollectionFactory({ dataDir: o.dataDir ?? ".aura-data/platform", pg: o.pg, memory: o.memory ?? !o.dataDir });
     this.flows = col<FlowDoc>("flows");
     this.runs = col<RunDoc>("flow_runs");
     this.steps = col<StepsDoc>("flow_steps");

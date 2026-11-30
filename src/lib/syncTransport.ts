@@ -14,13 +14,17 @@ export function createHttpTransport(userEmail: string): Transport {
       const body = await res.json().catch(() => ({}));
       return { status: "rejected", reason: String(body?.error ?? "invalid note") };
     }
-    throw new Error(`sync request failed: ${res.status}`);
+    const body = await res.json().catch(() => ({}));
+    throw new Error(`sync request failed: ${res.status}${body?.error ? ` ${body.error}` : ""}`);
   };
 
   return {
     async changes(since, limit) {
       const res = await apiFetch(`/api/v2/notes/changes?since=${since}&limit=${limit}`, { headers });
-      if (!res.ok) throw new Error(`changes failed: ${res.status}`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(`changes failed: ${res.status}${body?.error ? ` ${body.error}` : ""}`);
+      }
       return res.json();
     },
     async put(note: NoteInput, baseRev) {
