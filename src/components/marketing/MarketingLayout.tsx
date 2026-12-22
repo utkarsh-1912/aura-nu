@@ -26,6 +26,8 @@ export const MARKETING_FOOTER: { heading: string; links: { to: string; label: st
       { to: "/pricing", label: "Pricing" },
       { to: "/switch", label: "Switch to Aura" },
       { to: "/switch/mem", label: "Switch from Mem" },
+      { to: "/use-cases", label: "Use cases" },
+      { to: "/compare", label: "Compare" },
       { to: "/status", label: "Status" },
     ],
   },

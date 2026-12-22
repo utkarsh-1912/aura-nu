@@ -23,6 +23,15 @@ const SwitchEvernotePage = lazy(() => import("./switch/SwitchEvernotePage"));
 const SwitchNotionPage = lazy(() => import("./switch/SwitchNotionPage"));
 const SwitchAppleNotesPage = lazy(() => import("./switch/SwitchAppleNotesPage"));
 const SwitchObsidianPage = lazy(() => import("./switch/SwitchObsidianPage"));
+const UseCasesIndexPage = lazy(() => import("./use-cases/UseCasesIndexPage"));
+const UseCaseMeetingsPage = lazy(() => import("./use-cases/UseCaseMeetingsPage"));
+const UseCaseRegulatedPage = lazy(() => import("./use-cases/UseCaseRegulatedPage"));
+const UseCaseEngineeringPage = lazy(() => import("./use-cases/UseCaseEngineeringPage"));
+const CompareIndexPage = lazy(() => import("./compare/CompareIndexPage"));
+const CompareNotionPage = lazy(() => import("./compare/CompareNotionPage"));
+const CompareObsidianPage = lazy(() => import("./compare/CompareObsidianPage"));
+const CompareEvernotePage = lazy(() => import("./compare/CompareEvernotePage"));
+const CompareAppleNotesPage = lazy(() => import("./compare/CompareAppleNotesPage"));
 
 export default function MarketingRouter({
   theme,
@@ -50,6 +59,15 @@ export default function MarketingRouter({
         <Route path="switch/notion" element={<SwitchNotionPage />} />
         <Route path="switch/apple-notes" element={<SwitchAppleNotesPage />} />
         <Route path="switch/obsidian" element={<SwitchObsidianPage />} />
+        <Route path="use-cases" element={<UseCasesIndexPage />} />
+        <Route path="use-cases/meetings" element={<UseCaseMeetingsPage />} />
+        <Route path="use-cases/regulated" element={<UseCaseRegulatedPage />} />
+        <Route path="use-cases/engineering" element={<UseCaseEngineeringPage />} />
+        <Route path="compare" element={<CompareIndexPage />} />
+        <Route path="compare/notion" element={<CompareNotionPage />} />
+        <Route path="compare/obsidian" element={<CompareObsidianPage />} />
+        <Route path="compare/evernote" element={<CompareEvernotePage />} />
+        <Route path="compare/apple-notes" element={<CompareAppleNotesPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
