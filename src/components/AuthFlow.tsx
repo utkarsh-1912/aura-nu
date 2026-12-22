@@ -25,6 +25,8 @@ import { authErrorCode, mapAuthError, type AuthErrorField } from "../features/au
 import { readNext } from "../features/auth/guards";
 import { checkPassword, isStrongPassword, isValidEmail } from "../features/auth/password";
 import { prefetchOnboarding, prefetchWorkspace } from "../features/auth/prefetch";
+import { SsoSignIn } from "../features/sso/SsoSignIn";
+import { isSsoEnabled } from "../features/sso/api";
 
 export type AuthFlowKind = "login" | "register" | "forgot" | "verify";
 
@@ -228,6 +230,8 @@ export default function AuthFlow({ onBackToLanding, initialFlow = "login" }: Aut
   };
 
   const showSocial = (flow === "login" || flow === "register") && providers.length > 0;
+  // SSO entry only when this deployment lists "sso" in VITE_AUTH_PROVIDERS (an org has a SAML/OIDC provider).
+  const showSso = (flow === "login" || flow === "register") && isSsoEnabled();
   const rules = checkPassword(password);
 
   let body: React.ReactNode;
@@ -275,7 +279,7 @@ export default function AuthFlow({ onBackToLanding, initialFlow = "login" }: Aut
   } else {
     body = (
       <div className="space-y-5">
-        {showSocial && (
+        {(showSocial || showSso) && (
           <>
             <div className="space-y-2">
               {providers.includes("google") && (
@@ -288,6 +292,7 @@ export default function AuthFlow({ onBackToLanding, initialFlow = "login" }: Aut
                   Continue with GitHub
                 </Button>
               )}
+              {showSso && <SsoSignIn initialEmail={email} disabled={!!busy} />}
             </div>
             <div className="flex items-center gap-3" aria-hidden>
               <Separator className="flex-1" />
