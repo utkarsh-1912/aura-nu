@@ -8,7 +8,7 @@ import NotesList from "../components/NotesList";
 import EditorArea from "../components/EditorArea";
 import TrashView from "../components/views/TrashView";
 import ArchiveView from "../components/views/ArchiveView";
-import { Avatar, Badge, Button, Dialog, EmptyState, IconButton, Skeleton, ToastViewport } from "../ui";
+import { Avatar, Badge, Button, Dialog, EmptyState, IconButton, Sheet, Skeleton, ToastViewport } from "../ui";
 import { Drawer, MobileTabBar, SwitchingOverlay, TopBar } from "../components/shell/Shell";
 import {
   LazyAiPanel as AiPanel,
@@ -50,6 +50,8 @@ import { makeNote, DEFAULT_FOLDER_ID } from "../features/noteUtils";
 import { dueReminders, firstName, isBoardScope, pushRecent, resolveRecent, RECENT_STORE_LIMIT } from "../features/board/boardModel";
 import { VIEW_KINDS, ViewSwitcher, type ViewKind } from "../features/views";
 import NotificationsSheet from "../features/board/NotificationsSheet";
+const MeetingRecorder = React.lazy(() => import("../features/meetings/MeetingRecorder").then((m) => ({ default: m.MeetingRecorder })));
+const MeetingNoteView = React.lazy(() => import("../features/meetings/MeetingNoteView").then((m) => ({ default: m.MeetingNoteView })));
 import { createIntegrationsApi } from "../features/integrations/api";
 import { useCalendarFeedSync } from "../features/integrations/calendarFeed";
 import { auth } from "../firebase";
@@ -776,7 +778,7 @@ export default function WorkspacePage({
   }, [noteSync.status, notesHydratedFor, userEmail]);
 
   // Workflow triggers (note.created/updated/tagged, schedules): enabled flows run while the app is open.
-  useFlowTriggers({
+  const flowTriggers = useFlowTriggers({
     userEmail,
     notes,
     updateNotes: handleUpdateNotesAndSync,
@@ -1384,7 +1386,7 @@ export default function WorkspacePage({
       openNoteInScope(newNoteId, "All Notes");
       addToast(`Created "${title}"`, "success");
       addActivity(`Created note: ${title}`, "create");
-      return;
+      return newNoteId;
     }
     setActiveNoteId(newNoteId);
     setActiveFolder("All Notes");
@@ -1395,7 +1397,11 @@ export default function WorkspacePage({
     if (isMobile) {
       setMobileTab("notes");
     }
+    return newNoteId;
   };
+
+  // Meeting capture: record (consent first), then review the transcript and generated note.
+  const [meetingPanel, setMeetingPanel] = useState<null | { mode: "record" } | { mode: "view"; id: string }>(null);
 
   const handleUpdateActiveNote = (updatedNote: Note) => {
     const updated = notes.map((n) => (n.id === updatedNote.id ? updatedNote : n));
@@ -2021,6 +2027,7 @@ export default function WorkspacePage({
       ? [{ id: "overview", label: "Overview (reminders and activity)", icon: <LayoutDashboard size={14} />, onSelect: () => { prefetch.dashboard(); setHomeOverview(true); } }]
       : []),
     { id: "import", label: "Import notes", icon: <Upload size={14} />, onSelect: openImport },
+    { id: "meeting", label: "Record meeting", icon: <Mic size={14} />, onSelect: () => setMeetingPanel({ mode: "record" }) },
     "separator",
     { id: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard size={14} />, onSelect: () => setIsShortcutsOpen(true) },
     { id: "settings", label: "Settings", icon: <SettingsIcon size={14} />, onSelect: () => { prefetch.settings(); setIsSettingsOpen(true); } },
@@ -2528,6 +2535,33 @@ export default function WorkspacePage({
       </Dialog>
 
       <ShortcutSheet open={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
+
+      <Sheet
+        open={meetingPanel !== null}
+        onClose={() => setMeetingPanel(null)}
+        title={meetingPanel?.mode === "view" ? "Meeting" : "Record meeting"}
+        width={480}
+      >
+        <Suspense fallback={<PaneSkeleton label="Loading meeting" />}>
+          {meetingPanel?.mode === "record" && (
+            <MeetingRecorder
+              userEmail={userEmail}
+              onCancel={() => setMeetingPanel(null)}
+              onFinished={(id) => setMeetingPanel({ mode: "view", id })}
+            />
+          )}
+          {meetingPanel?.mode === "view" && (
+            <MeetingNoteView
+              meetingId={meetingPanel.id}
+              onClose={() => setMeetingPanel(null)}
+              onDeleted={() => setMeetingPanel(null)}
+              onSaveNote={(n) => handleNewNoteWithContent(n.title, n.markdown, n.folder, n.tags)}
+              onRunTasksWorkflow={(input, tpl) =>
+                flowTriggers.runtime.start(tpl.flow, input, { startedBy: userEmail, trigger: { kind: "manual" } }).then(() => undefined)}
+            />
+          )}
+        </Suspense>
+      </Sheet>
 
       <NotificationsSheet
         open={isNotificationsOpen}

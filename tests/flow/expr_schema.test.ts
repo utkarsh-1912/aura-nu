@@ -123,7 +123,7 @@ describe("validator", () => {
     expect(parseFlowJson("{nope").issues[0].code).toBe("json");
   });
   it("all starter templates validate cleanly", () => {
-    expect(FLOW_TEMPLATES).toHaveLength(7);
+    expect(FLOW_TEMPLATES).toHaveLength(8);
     for (const t of FLOW_TEMPLATES) expect(validateFlow(t.flow).filter((i) => i.severity === "error"), t.id).toEqual([]);
   });
 });

@@ -1,3 +1,4 @@
+import { meetingTasksTemplate } from "../features/meetings/flowTemplate";
 import type { FlowEdge, FlowGraph, FlowNode, PortName, ToolName } from "./types";
 import { FLOW_SCHEMA_VERSION } from "./types";
 import { DEFAULT_BUDGETS, autoLayout } from "./schema";
@@ -167,7 +168,7 @@ const supervisedTriage = build(
 );
 supervisedTriage.flow.policy.requireCriticBeforeWrites = true;
 
-export const FLOW_TEMPLATES: FlowTemplate[] = [meetingActions, inboxTriage, weeklyDigest, dlpOnPublish, research, researchCritic, supervisedTriage];
+export const FLOW_TEMPLATES: FlowTemplate[] = [meetingActions, inboxTriage, weeklyDigest, dlpOnPublish, research, researchCritic, supervisedTriage, meetingTasksTemplate()];
 
 export function cloneTemplateFlow(id: string, newId: string): FlowGraph {
   const t = FLOW_TEMPLATES.find((x) => x.id === id);

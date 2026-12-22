@@ -36,6 +36,7 @@ import { lazyAskAiRouter } from "./ask/providers";
 import { MemoryEmbeddingCache, PgEmbeddingCache } from "./ask/embeddingCache";
 import { createCommentsRouter, createCommentStore } from "./comments";
 import { createIntegrationsRouter } from "./integrations";
+import { buildSttProviders, createMeetingsRouter } from "./meetings";
 
 /**
  * Composition root for the HTTP API. api/index.ts (Vercel function + long-lived Node host) and
@@ -415,6 +416,21 @@ export function createApp(o: AppOptions) {
     resolvePolicy: (email) => platform.resolvePolicy(email),
     meter: platform.aiMeter,
     embeddingCache: () => (db.sql() ? new PgEmbeddingCache(db.sql()!) : askMemCache),
+  }));
+
+  // Bot-free meeting capture. Quota gate on the two AI endpoints only; chunk uploads and reads are not metered.
+  app.use(["/api/meetings/:id/transcribe", "/api/meetings/:id/note"], platform.aiGuard);
+  const meetingStt = buildSttProviders(env);
+  app.use("/api/meetings", createMeetingsRouter({
+    collection: createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg }),
+    resolvePolicy: (email) => platform.resolvePolicy(email),
+    stt: () => meetingStt,
+    getAiRouter: lazyAskAiRouter(env),
+    meter: platform.aiMeter,
+    // Serverless functions have a short time limit: transcribe fewer ~30 s chunks per call there.
+    ...(o.serverless ? { maxChunksPerCall: 2 } : {}),
+    audit: (email, action, resource, meta) => log.info("audit", { audit: action, resource, by: email, ...meta }),
+    log: (msg, error) => log.error(msg, { error }),
   }));
 
   // ── Legacy whole-set REST (folders still use it). Postgres when connected; dev without it: per-user JSON files. ──

@@ -113,7 +113,7 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
     },
   });
 
-  return { library: rt.library };
+  return { library: rt.library, runtime: rt.runtime };
 }
 
 export { StorageIdempotencyStore };
