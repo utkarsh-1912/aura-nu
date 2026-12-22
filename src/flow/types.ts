@@ -14,8 +14,30 @@ export const TOOL_NAMES = [
   "move_note",
   "create_reminder",
   "dlp_scan",
+  // Integrations (server/integrations). High risk: every call needs approval (see src/flow/tools.ts).
+  "integration_send_message",
+  "integration_send_email",
+  "integration_call_webhook",
+  "integration_create_issue",
+  "integration_create_event",
+  "integration_export_note",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
+export const INTEGRATION_TOOL_NAMES = [
+  "integration_send_message",
+  "integration_send_email",
+  "integration_call_webhook",
+  "integration_create_issue",
+  "integration_create_event",
+  "integration_export_note",
+] as const satisfies readonly ToolName[];
+
+/** One integration action call, executed by the server (POST /api/integrations/connections/:id/actions/:action). */
+export interface IntegrationActionRequest {
+  connectionId: string;
+  action: string;
+  args: Record<string, unknown>;
+}
 /** A tool on a registered MCP server: `mcp:<serverId>/<toolName>` (see src/flow/mcp.ts). */
 export type McpToolRef = `mcp:${string}/${string}`;
 /** Tools an action node / the flow allow-list may name. */
@@ -210,7 +232,7 @@ export type RunStatus =
 export type StepStatus = "started" | "completed" | "failed" | "waiting" | "approved" | "rejected";
 
 export interface Diff {
-  kind: "create_note" | "update_note" | "tag_note" | "move_note" | "create_reminder";
+  kind: "create_note" | "update_note" | "tag_note" | "move_note" | "create_reminder" | "integration_action";
   target: string;
   before?: unknown;
   after: unknown;
@@ -312,6 +334,8 @@ export interface WorkspaceApi {
   moveNote(id: string, folder: string, idempotencyKey: string): Promise<{ id: string; folder: string }>;
   createReminder(input: { text: string; date: string; noteId?: string }, idempotencyKey: string): Promise<{ id: string }>;
   scanDlp?(text: string): Promise<DlpFinding[]>;
+  /** Runs an integration action on the server. Absent => the default runner (setIntegrationRunner) is used. */
+  runIntegration?(req: IntegrationActionRequest, idempotencyKey: string): Promise<unknown>;
 }
 
 export interface AiTokens {

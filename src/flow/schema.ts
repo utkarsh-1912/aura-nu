@@ -11,7 +11,7 @@ import type {
   TriggerKind,
   ValidationIssue,
 } from "./types";
-import { FLOW_SCHEMA_VERSION, TOOL_NAMES, isMcpToolRef } from "./types";
+import { FLOW_SCHEMA_VERSION, INTEGRATION_TOOL_NAMES, TOOL_NAMES, isMcpToolRef } from "./types";
 import { checkExpr, checkTemplate } from "./expr";
 import type { AgentDefinition } from "../types";
 
@@ -44,7 +44,13 @@ export const WRITE_TOOLS: readonly ToolName[] = ["create_note", "update_note", "
 /** MCP tools are external and opaque: treated as writes for the critic gate (conservative). */
 const isWriteTool = (t: unknown) => WRITE_TOOLS.includes(t as ToolName) || isMcpToolRef(t);
 
-export function defaultPolicy(allowed: readonly ToolName[] = TOOL_NAMES): FlowPolicy {
+/**
+ * Least privilege: integration actions (Slack, email, issue trackers, calendar, exports) send data
+ * outside Aura, so new flows must opt in to them explicitly; they still need approval on every call.
+ */
+const DEFAULT_ALLOWED: readonly ToolName[] = TOOL_NAMES.filter((t) => !(INTEGRATION_TOOL_NAMES as readonly string[]).includes(t));
+
+export function defaultPolicy(allowed: readonly ToolName[] = DEFAULT_ALLOWED): FlowPolicy {
   return { allowedTools: [...allowed], requireApprovalForUntrusted: true };
 }
 
