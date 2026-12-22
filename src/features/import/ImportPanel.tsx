@@ -7,9 +7,11 @@ import React, { useCallback, useRef, useState } from "react";
 import { FileUp, FolderUp } from "lucide-react";
 import { Badge, Button, Segmented, Spinner } from "../../ui";
 import type { Folder } from "../../types";
-import { importAppleNotesFiles, importEnex, importMarkdownFiles, importNotionZip } from "../../import";
-import type { ImportedNote, ImportFile } from "../../import/common";
-import { classifyFiles, planImport, type ImportPlan, type ImportSource } from "./plan";
+import { importAppleNotesFiles, importMarkdownFiles, importNotionZip } from "../../import";
+import type { ImportFile } from "../../import/common";
+import { classifyFiles, planImport, type ImportPlan, type ImportSource, type PlannableNote } from "./plan";
+import { detectZipKind, importMemFiles, importMemZip } from "./mem";
+import { fixNotionNotes, importEnexFile, withHashtagTags } from "./fixups";
 
 interface Props {
   workspaceId: string;
@@ -24,6 +26,7 @@ const SOURCES: { id: ImportSource; label: string }[] = [
   { id: "notion", label: "Notion .zip" },
   { id: "evernote", label: "Evernote .enex" },
   { id: "apple", label: "Apple Notes export" },
+  { id: "mem", label: "Mem export" },
 ];
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 const newId = () => `note-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -48,13 +51,40 @@ export default function ImportPanel({ workspaceId, folders, onImport }: Props) {
     setSkipped(sk);
     const total = groups.reduce((n, g) => n + g.paths.length, 0);
     setProgress({ done: 0, total });
-    const found: ImportedNote[] = [];
+    const found: PlannableNote[] = [];
     const errs: string[] = [];
     let done = 0;
     const tick = async () => { setProgress({ done, total }); await yieldToUi(); };
 
+    const readText = async (paths: string[]) => {
+      const files: ImportFile[] = [];
+      for (const p of paths) {
+        const f = byPath.get(p)!;
+        try { files.push({ path: p, content: await f.text(), modifiedAt: f.lastModified ? new Date(f.lastModified).toISOString() : undefined }); }
+        catch { errs.push(`${p}: could not be read`); }
+        done++;
+        if (done % 25 === 0) await tick();
+      }
+      return files;
+    };
+
     for (const g of groups) {
-      if (g.kind === "markdown" || g.kind === "apple") {
+      if (g.kind === "mem") {
+        // Mem: ZIPs one at a time; loose .md/.json files (an extracted export folder) together, so links and collections resolve.
+        const zips = g.paths.filter((p) => /\.zip$/i.test(p));
+        for (const p of zips) {
+          try { found.push(...importMemZip(new Uint8Array(await byPath.get(p)!.arrayBuffer()))); }
+          catch (e) { errs.push(`${p}: ${e instanceof Error ? e.message : String(e)}`); }
+          done++;
+          await tick();
+        }
+        const loose = g.paths.filter((p) => !/\.zip$/i.test(p));
+        if (loose.length) {
+          const files = await readText(loose);
+          try { found.push(...importMemFiles(files)); }
+          catch (e) { errs.push(`Mem import failed: ${e instanceof Error ? e.message : String(e)}`); }
+        }
+      } else if (g.kind === "markdown" || g.kind === "apple") {
         const files: ImportFile[] = [];
         for (const p of g.paths) {
           const f = byPath.get(p)!;
@@ -63,14 +93,18 @@ export default function ImportPanel({ workspaceId, folders, onImport }: Props) {
           done++;
           if (done % 25 === 0) await tick();
         }
-        try { found.push(...(g.kind === "markdown" ? importMarkdownFiles(files) : importAppleNotesFiles(files))); }
+        try { found.push(...(g.kind === "markdown" ? importMarkdownFiles(files, { hashtagsAsTags: true }) : withHashtagTags(importAppleNotesFiles(files)))); }
         catch (e) { errs.push(`${g.kind === "markdown" ? "Markdown" : "Apple Notes"} import failed: ${e instanceof Error ? e.message : String(e)}`); }
       } else {
         for (const p of g.paths) {
           const f = byPath.get(p)!;
           try {
-            if (g.kind === "notion") found.push(...importNotionZip(new Uint8Array(await f.arrayBuffer())));
-            else found.push(...importEnex(await f.text()));
+            if (g.kind === "notion") {
+              const bytes = new Uint8Array(await f.arrayBuffer());
+              // A .zip in auto-detect may be a Mem export; explicit "Notion" always uses the Notion importer.
+              if (src === "auto" && detectZipKind(bytes) === "mem") found.push(...importMemZip(bytes));
+              else found.push(...fixNotionNotes(importNotionZip(bytes)));
+            } else found.push(...importEnexFile(await f.text(), p));
           } catch (e) { errs.push(`${p}: ${e instanceof Error ? e.message : String(e)}`); }
           done++;
           await tick();
@@ -103,7 +137,8 @@ export default function ImportPanel({ workspaceId, folders, onImport }: Props) {
         <ul className="mt-1 list-disc space-y-0.5 pl-4 text-fg-muted">
           <li>Markdown files or folders (Obsidian-style), including frontmatter and #tags.</li>
           <li>Notion: the .zip from Export &gt; Markdown &amp; CSV.</li>
-          <li>Evernote: .enex exports. Attachments and encrypted text are not imported.</li>
+          <li>Evernote: .enex exports (one per notebook; the file name becomes the folder). Attachments and encrypted text are not imported.</li>
+          <li>Mem: the .zip from Settings &gt; Exports (or the extracted folder), or a legacy Mem .json export. Collections become folders and tags; links between notes become [[wikilinks]]. Attachments and audio are not imported.</li>
           <li><span className="text-fg">Apple Notes: Apple provides no export file.</span> Only HTML, Markdown or plain-text files written by an exporter tool (one file per note) can be imported. Locked notes, scans, drawings, attachments and the Notes database itself are not supported.</li>
         </ul>
       </div>
@@ -123,7 +158,7 @@ export default function ImportPanel({ workspaceId, folders, onImport }: Props) {
               <Button variant="secondary" leadingIcon={<FileUp size={14} />} onClick={() => fileInput.current?.click()}>Choose files</Button>
               <Button variant="secondary" leadingIcon={<FolderUp size={14} />} onClick={() => dirInput.current?.click()}>Choose folder</Button>
             </div>
-            <input ref={fileInput} type="file" multiple hidden accept=".md,.markdown,.zip,.enex,.html,.htm,.txt" onChange={(e) => { onPick(e.target.files); e.target.value = ""; }} />
+            <input ref={fileInput} type="file" multiple hidden accept=".md,.markdown,.zip,.enex,.html,.htm,.txt,.json" onChange={(e) => { onPick(e.target.files); e.target.value = ""; }} />
             <input
               ref={(el) => { dirInput.current = el; el?.setAttribute("webkitdirectory", ""); }}
               type="file" hidden multiple onChange={(e) => { onPick(e.target.files); e.target.value = ""; }}

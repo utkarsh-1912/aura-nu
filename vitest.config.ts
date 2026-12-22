@@ -20,7 +20,8 @@ export default defineConfig({
     exclude: ['**/node_modules/**', 'dist/**', 'tests/perf/**'],
     environment: 'node',
     pool: 'threads',
-    testTimeout: 20_000,
-    hookTimeout: 20_000,
+    // In-process Postgres (PGlite) boots per suite; on loaded 2-core CI runners that can exceed 20 s.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
   },
 });

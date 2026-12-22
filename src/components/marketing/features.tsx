@@ -42,8 +42,8 @@ export const FEATURES: FeatureClaim[] = [
     id: "import",
     icon: <FileInput size={16} />,
     title: "Bring your notes with you",
-    summary: "Import exports from Notion, Evernote and Apple Notes, or a folder of Markdown files.",
-    details: ["Notion export archives (.zip).", "Evernote exports (.enex).", "Apple Notes exports and plain Markdown files."],
+    summary: "Import exports from Notion, Evernote, Mem and Apple Notes, or a folder of Markdown files.",
+    details: ["Notion export archives (.zip).", "Evernote exports (.enex).", "Mem exports (.zip, extracted folder or legacy .json).", "Apple Notes exports and plain Markdown files, such as an Obsidian vault."],
   },
   {
     id: "ai",

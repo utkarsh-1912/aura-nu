@@ -1,0 +1,56 @@
+# Aura self-host: app + Postgres 16. See docs/self-host.md.
+#   cp .env.example .env    # fill in Firebase + secrets; set POSTGRES_PASSWORD
+#   docker compose up -d --build
+# Compose reads .env for ${...} interpolation (build args, password) and passes it to the app as env_file.
+name: aura
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aura
+      POSTGRES_USER: aura
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aura -d aura"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published to the host. Uncomment to reach it from the host (e.g. for pg_dump from outside):
+    # ports: ["127.0.0.1:5432:5432"]
+
+  app:
+    build:
+      context: .
+      args:
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_AUTH_PROVIDERS: ${VITE_AUTH_PROVIDERS:-google}
+        VITE_CONTACT_EMAIL: ${VITE_CONTACT_EMAIL:-}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_PRICING_TEAM: ${VITE_PRICING_TEAM:-}
+        VITE_PRICING_ENTERPRISE: ${VITE_PRICING_ENTERPRISE:-}
+        VITE_PRICING_UNIT: ${VITE_PRICING_UNIT:-}
+    image: aura:local
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      # Local Postgres without TLS. server/pg.ts uses TLS unless the URL says sslmode=disable or is localhost.
+      DATABASE_URL: postgresql://aura:${POSTGRES_PASSWORD}@postgres:5432/aura?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${AURA_HTTP_PORT:-3000}:3000"
+
+volumes:
+  pgdata:

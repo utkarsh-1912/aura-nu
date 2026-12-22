@@ -45,6 +45,7 @@ export const BODY_LIMITS: Array<{ paths: string[]; limit: string }> = [
   { paths: ["/api/ai", "/api/agents"], limit: "1mb" }, // prompt context
   { paths: ["/api/folders"], limit: "512kb" },
   { paths: ["/api/integrations"], limit: "1mb" }, // note exports to connectors
+  { paths: ["/api/v1", "/api/mcp"], limit: "2mb" }, // public API + MCP: one note per request
 ];
 export const DEFAULT_BODY_LIMIT = "100kb";
 

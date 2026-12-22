@@ -18,10 +18,15 @@ import { createSharedNoteRouter } from "./sharesRoutes";
 import { createFlowsRouter } from "./flowsRoutes";
 import { parseDefaultPolicy } from "./aiPolicy";
 import type { OrgDirectory } from "./tenancy";
-import { createCollectionFactory } from "./persist";
+import { createCollectionFactory, PgCollection } from "./persist";
 import { getTierPermissions } from "../src/lib/tierPermissions";
 import type { DbHandle } from "./db";
-import { DuplicateMemberError, orgStoreFor, type OrgStore, type Severity } from "./orgStore";
+import { DuplicateMemberError, orgStoreFor, type Org, type OrgStore, type Severity } from "./orgStore";
+import { createBillingRouter } from "./billing";
+import { TokenService, bypassFirebaseAuth, createTokenAdminRouter, type TokenRecord } from "./publicApi/tokens";
+import { createPublicApiRouter } from "./publicApi/router";
+import { createMcpRouter } from "./mcp/router";
+import type { FolderRow } from "./publicApi/notesService";
 import { DestructiveSyncError, PgLegacyStore } from "./legacyStore";
 import { addTiming, captureException, logger as defaultLogger, requestContext, timed, type Logger } from "./observability";
 import { apiCachePolicy, compressionMiddleware, jsonErrorHandler, mountBodyParsers, mountRateLimits, serveDist, type RateLimitOptions } from "./httpPerf";
@@ -105,6 +110,24 @@ export function createApp(o: AppOptions) {
     log: (msg, meta) => log.warn(msg, meta),
   });
   app.use("/hooks/integrations", (_req, _res, next) => void db.ready().then(() => next(), next), integrations.publicRouter);
+
+  // Billing (Stripe). Off (503 BILLING_NOT_CONFIGURED, "Contact sales") until STRIPE_SECRET_KEY is set.
+  const billing = createBillingRouter({
+    env,
+    dataDir: path.join(o.dataDir, "platform"),
+    pg,
+    usedSeats: (orgId) => (db.active() ? orgs().countMembers(orgId) : Promise.resolve(1)),
+    // Stripe is the source of truth; mirror tier + seats onto the org so every existing tier check follows it.
+    onEntitlementChange: async (orgId, e) => {
+      const sql = db.sql();
+      if (!sql) return;
+      await new PgCollection<Org>(sql, "orgs").update(orgId, (cur) =>
+        cur ? { ...cur, tier: e.tier, seats: e.seats ?? cur.seats, updatedAt: new Date().toISOString() } : null);
+    },
+    log: (msg, meta) => log.warn(msg, meta),
+  });
+  // Public, raw body (Stripe signs the exact bytes), outside /api auth.
+  app.use("/hooks/billing", (_req, _res, next) => void db.ready().then(() => next(), next), billing.webhookRouter);
   mountBodyParsers(app);
   mountRateLimits(app, { serverless: o.serverless, log, ...o.rateLimit });
 
@@ -128,7 +151,7 @@ export function createApp(o: AppOptions) {
   // Authentication: everything under /api except the health probe requires a verified identity.
   const authMiddleware = requireAuth(o.authConfig ?? readAuthConfig);
   app.use("/api", (req, res, next) => {
-    if (req.path === "/health" || req.path === "/sso/discover") return next();
+    if (req.path === "/health" || req.path === "/sso/discover" || bypassFirebaseAuth(req)) return next();
     const t = performance.now();
     void authMiddleware(req, res, (err?: unknown) => {
       addTiming("auth", performance.now() - t);
@@ -251,7 +274,8 @@ export function createApp(o: AppOptions) {
     const { name, domain, tier } = req.body ?? {};
     const ownerEmail = getUserEmail(req); // identity comes from the token, never the body
     if (typeof name !== "string" || !name.trim() || name.length > 120) return res.status(400).json({ error: "Valid org name required" });
-    const safeTier = ["personal", "team"].includes(tier) ? tier : "team"; // enterprise is granted via billing, not self-service
+    // Enterprise is granted via billing, never self-service. With billing configured, Team is bought too.
+    const safeTier = billing.configured ? "personal" : ["personal", "team"].includes(tier) ? tier : "team";
     try {
       const org = await orgs().createOrg({ name: name.trim(), domain: typeof domain === "string" ? domain : undefined, tier: safeTier, ownerEmail });
       return res.status(201).json({ org });
@@ -351,6 +375,7 @@ export function createApp(o: AppOptions) {
       fail(res, "Failed to fetch billing")(err);
     }
   });
+  app.use("/api/org/:orgId/billing", orgDb, asBilling, billing.router);
 
   // ── Per-note sync API (v2): Postgres when connected, otherwise (dev) atomic per-user files ──
   const fileNoteStore = o.production ? null : new FileNoteStore(o.dataDir);
@@ -460,6 +485,38 @@ export function createApp(o: AppOptions) {
   };
   legacyRoutes("notes");
   legacyRoutes("folders");
+
+  // ── Public API v1 + MCP (personal access tokens; own auth, see bypassFirebaseAuth above) ──
+  const apiTokens = new TokenService({
+    collection: createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg })<TokenRecord>("api_tokens"),
+    serverSecret: env.AURA_API_TOKEN_SECRET,
+    perMinute: Number(env.AURA_API_RATE_PER_MINUTE ?? 120),
+    audit: (e) => log.info("audit", { audit: e.action, by: e.email, resource: e.tokenId ? `api_token:${e.tokenId}` : undefined, ...e.meta }),
+  });
+  if (o.production && (!env.AURA_API_TOKEN_SECRET || env.AURA_API_TOKEN_SECRET.length < 32)) {
+    log.warn("AURA_API_TOKEN_SECRET is unset or shorter than 32 chars: API tokens are stored as salted SHA-256 instead of HMAC");
+  }
+  const publicApiDeps = {
+    tokens: apiTokens,
+    notes: platform.withOwnerRegistration(v2Store),
+    folders: async (email: string) => {
+      const store = legacyPg();
+      return (store ? await store.list("folders", email) : await readLegacy("folders", email)) as FolderRow[];
+    },
+    ask: {
+      getAiRouter: lazyAskAiRouter(env),
+      resolvePolicy: (email: string) => platform.resolvePolicy(email),
+      meter: platform.aiMeter,
+      embeddingCache: () => (db.sql() ? new PgEmbeddingCache(db.sql()!) : askMemCache),
+    },
+  };
+  app.use("/api/developer/tokens", createTokenAdminRouter({ tokens: apiTokens }));
+  app.use("/api/v1/ask", platform.aiGuard);
+  app.use("/api/v1", createPublicApiRouter({ ...publicApiDeps, publicOrigin: env.AURA_PUBLIC_ORIGIN || undefined }));
+  app.use("/api/mcp", createMcpRouter({
+    ...publicApiDeps,
+    allowedOrigins: (env.AURA_MCP_ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  }));
 
   app.get("/api/health", (_req, res) => {
     res.setHeader("Cache-Control", "no-store");

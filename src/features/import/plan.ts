@@ -2,9 +2,12 @@
 import type { Note, Folder } from "../../types";
 import type { ImportedNote } from "../../import/common";
 import { makeNote, resolveFolderPath } from "../noteUtils";
+import { isMemExportPaths } from "./mem";
 
-export type ImportSource = "auto" | "markdown" | "notion" | "evernote" | "apple";
-export type GroupKind = "markdown" | "notion" | "evernote" | "apple";
+export type ImportSource = "auto" | "markdown" | "notion" | "evernote" | "apple" | "mem";
+export type GroupKind = "markdown" | "notion" | "evernote" | "apple" | "mem";
+/** Any importer's output; `source` is widened so importers in this folder (Mem) can add their own value. */
+export type PlannableNote = Omit<ImportedNote, "source"> & { source: string };
 export interface PickedFile { path: string; size: number }
 export interface FileGroup { kind: GroupKind; paths: string[] }
 
@@ -14,11 +17,15 @@ export const MAX_FILE_BYTES = 200 * 1024 * 1024;
 
 /**
  * Decides which importer handles which file. In "auto": .zip = Notion export, .enex = Evernote, .md/.markdown =
- * Markdown, .html/.htm/.txt = Apple Notes exports. Explicit sources only take the extensions they understand.
+ * Markdown, .html/.htm/.txt = Apple Notes exports, .json = Mem's legacy JSON export. A picked folder with Mem's
+ * documented layout (notes/ + collections/ or export-report.md) goes to the Mem importer, so collections and links
+ * between notes are kept. A .zip in "auto" is grouped as Notion here; ImportPanel sniffs its entries and routes a Mem
+ * ZIP to the Mem importer. Explicit sources only take the extensions they understand.
  */
 export function classifyFiles(files: PickedFile[], source: ImportSource): { groups: FileGroup[]; skipped: { path: string; reason: string }[] } {
-  const g: Record<GroupKind, string[]> = { markdown: [], notion: [], evernote: [], apple: [] };
+  const g: Record<GroupKind, string[]> = { markdown: [], notion: [], evernote: [], apple: [], mem: [] };
   const skipped: { path: string; reason: string }[] = [];
+  const memFolder = (source === "auto" || source === "mem") && isMemExportPaths(files.map((f) => f.path));
   for (const f of files) {
     const ext = extOf(f.path);
     const hidden = f.path.split("/").some((s) => s.startsWith("."));
@@ -27,7 +34,12 @@ export function classifyFiles(files: PickedFile[], source: ImportSource): { grou
     let kind: GroupKind | null = null;
     const md = ext === "md" || ext === "markdown";
     const apple = ext === "html" || ext === "htm" || ext === "txt";
-    if (source === "auto") kind = ext === "zip" ? "notion" : ext === "enex" ? "evernote" : md ? "markdown" : apple ? "apple" : null;
+    if (memFolder && (md || ext === "json")) kind = "mem";
+    else if (memFolder && f.path.split("/").some((s) => s.toLowerCase() === "attachments")) {
+      skipped.push({ path: f.path, reason: "Mem attachment (only note text is imported)" }); continue;
+    }
+    else if (source === "auto") kind = ext === "zip" ? "notion" : ext === "enex" ? "evernote" : md ? "markdown" : apple ? "apple" : ext === "json" ? "mem" : null;
+    else if (source === "mem") kind = ext === "zip" || ext === "json" || md ? "mem" : null;
     else if (source === "markdown") kind = md ? "markdown" : null;
     else if (source === "notion") kind = ext === "zip" ? "notion" : null;
     else if (source === "evernote") kind = ext === "enex" ? "evernote" : null;
@@ -48,7 +60,7 @@ export interface ImportPlan {
 }
 
 export function planImport(
-  imported: ImportedNote[],
+  imported: PlannableNote[],
   existingFolders: Folder[],
   workspaceId: string,
   newId: () => string,

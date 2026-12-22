@@ -1,0 +1,18 @@
+[
+  {
+    "id": "synthAAA111",
+    "title": "Reading list",
+    "markdown": "# Reading list\n\nSynthetic fixture (legacy Mem JSON shape).\n\n- [ ] Book one\n- [x] Book two\n\nRelated: [Ideas](https://mem.ai/m/synthBBB222)\n\n#reading",
+    "tags": ["reading", "personal"],
+    "created": "2023-07-17T17:56:24.278Z",
+    "updated": "2024-04-25T03:38:50.386Z"
+  },
+  {
+    "id": "synthBBB222",
+    "title": "",
+    "markdown": "Ideas\n\nA note whose title is only its first line.",
+    "tags": [],
+    "created": 1700000000,
+    "updated": 1700000000000
+  }
+]

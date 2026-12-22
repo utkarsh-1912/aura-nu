@@ -21,7 +21,7 @@ export default function FirstRunPanel({
 }) {
   const steps = [
     { id: "create", icon: <FileText size={16} />, title: "Write your first note", desc: "Start from a blank page. Type / for headings, lists, tables and code.", hint: <Kbd>Alt N</Kbd>, onClick: onCreateNote },
-    { id: "import", icon: <Upload size={16} />, title: "Import existing notes", desc: "Bring in Markdown, Evernote, Notion or Apple Notes exports.", onClick: onImport, onHover: onPrefetchImport },
+    { id: "import", icon: <Upload size={16} />, title: "Import existing notes", desc: "Bring in Markdown, Mem, Evernote, Notion or Apple Notes exports.", onClick: onImport, onHover: onPrefetchImport },
     { id: "invite", icon: <UserPlus size={16} />, title: "Invite your team", desc: "Add teammates so you can share notes and work together.", onClick: onInvite },
   ];
   return (
