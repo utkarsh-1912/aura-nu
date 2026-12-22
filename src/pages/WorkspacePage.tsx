@@ -18,6 +18,8 @@ import {
   LazyImportPanel as ImportPanel,
   LazySketchDialog as SketchDialog,
   LazyBoardView as BoardView,
+  LazyTableView as TableView,
+  LazyCalendarView as CalendarView,
   OverlayFallback,
   PaneSkeleton,
   SidePanelSkeleton,
@@ -46,8 +48,10 @@ import { applyShare, quickNoteTitle, type SharePayload } from "../features/pwa/s
 import { useDesktopBridge } from "../features/desktop/useDesktopBridge";
 import { makeNote, DEFAULT_FOLDER_ID } from "../features/noteUtils";
 import { dueReminders, firstName, isBoardScope, pushRecent, resolveRecent, RECENT_STORE_LIMIT } from "../features/board/boardModel";
-import type { BoardViewMode } from "../features/board/BoardView";
+import { VIEW_KINDS, ViewSwitcher, type ViewKind } from "../features/views";
 import NotificationsSheet from "../features/board/NotificationsSheet";
+import { createIntegrationsApi } from "../features/integrations/api";
+import { useCalendarFeedSync } from "../features/integrations/calendarFeed";
 import { auth } from "../firebase";
 import type { MenuEntry } from "../ui";
 import type { ImportPlan } from "../features/import/plan";
@@ -113,18 +117,22 @@ export default function WorkspacePage({
   const [folders, setFolders] = useState<Folder[]>([]);
   const [activeTag, setActiveTag] = useState<string | null>(null);
 
-  // Board (cards) vs list (notes list + editor) home, remembered per user.
+  // Home view: board (cards), table, calendar, or list (notes list + editor), remembered per user.
   const boardViewKey = `aura-board-view-${userEmail}`;
-  const readBoardView = (): BoardViewMode => {
-    try { return localStorage.getItem(boardViewKey) === "list" ? "list" : "board"; } catch { return "board"; }
+  const readBoardView = (): ViewKind => {
+    try {
+      const v = localStorage.getItem(boardViewKey);
+      return (VIEW_KINDS as readonly string[]).includes(v ?? "") ? (v as ViewKind) : "board";
+    } catch { return "board"; }
   };
-  const [viewMode, setViewModeState] = useState<BoardViewMode>(readBoardView);
+  const [viewMode, setViewModeState] = useState<ViewKind>(readBoardView);
   useEffect(() => { setViewModeState(readBoardView()); }, [userEmail]); // eslint-disable-line react-hooks/exhaustive-deps
-  const setViewMode = (v: BoardViewMode) => {
+  const setViewMode = (v: ViewKind) => {
     setViewModeState(v);
     try { localStorage.setItem(boardViewKey, v); } catch { /* storage unavailable */ }
   };
-  const boardActive = viewMode === "board";
+  // Table and calendar replace the board as the landing pane; only "list" uses the classic list + editor.
+  const boardActive = viewMode !== "list";
 
   // Derived state from URL path
   const { activeFolder, activeNoteId } = useMemo(() => {
@@ -774,6 +782,9 @@ export default function WorkspacePage({
     updateNotes: handleUpdateNotesAndSync,
     enabled: notesHydratedFor === userEmail,
   });
+  // Publishes reminders to the private ICS feed, only once the user has connected a calendar feed.
+  const integrationsApi = useMemo(() => createIntegrationsApi(apiFetch), []);
+  useCalendarFeedSync({ api: integrationsApi, userEmail, reminders, enabled: !!userEmail && notesHydratedFor === userEmail });
 
   const fetchFoldersFromServer = async () => {
     try {
@@ -1944,6 +1955,7 @@ export default function WorkspacePage({
 
   const editorEl = (onOpenAi: () => void) => (
     <EditorArea
+      currentUserEmail={userEmail}
       note={activeNote}
       onUpdateNote={handleUpdateActiveNote}
       onOpenAiAssistant={onOpenAi}
@@ -2013,7 +2025,45 @@ export default function WorkspacePage({
     { id: "shortcuts", label: "Keyboard shortcuts", icon: <Keyboard size={14} />, onSelect: () => setIsShortcutsOpen(true) },
     { id: "settings", label: "Settings", icon: <SettingsIcon size={14} />, onSelect: () => { prefetch.settings(); setIsSettingsOpen(true); } },
   ];
-  const boardEl = (scope: string) => (
+  const viewSwitcher = <ViewSwitcher value={viewMode} onChange={setViewMode} compact={isMobile} />;
+  const patchNote = (id: string, patch: Partial<Note>) =>
+    setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n)));
+  const moveCalendarItem = (item: { kind: "reminder" | "note"; id: string }, newDate: string) => {
+    if (item.kind !== "reminder") return;
+    const updated = reminders.map((r) => (r.id === item.id ? { ...r, date: newDate } : r));
+    setReminders(updated);
+    try { localStorage.setItem(`aura-reminders-${userEmail}`, JSON.stringify(updated)); } catch { /* storage unavailable */ }
+  };
+  const altViewEl = (scope: string) => (
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-col bg-panel">
+      <header className="flex h-14 shrink-0 items-center gap-2 px-5">
+        <h1 className="min-w-0 flex-1 truncate text-[18px] font-semibold text-fg">{scopeTitleOf(scope) || activeWorkspaceName}</h1>
+        {viewSwitcher}
+      </header>
+      <div className="min-h-0 flex-1 overflow-hidden px-3 pb-3">
+        <Suspense fallback={<PaneSkeleton label="Loading view" />}>
+          {viewMode === "table" ? (
+            <TableView
+              notes={deferredWorkspaceNotes.filter((n) => !n.isTrashed)}
+              folders={workspaceFolders}
+              loading={notesHydratedFor !== userEmail}
+              onOpenNote={(id) => openNoteInScope(id, scope)}
+              onUpdateNote={(id, p) => patchNote(id, p)}
+            />
+          ) : (
+            <CalendarView
+              notes={deferredWorkspaceNotes.filter((n) => !n.isTrashed)}
+              reminders={reminders.filter((r) => r.workspaceId === activeWorkspaceId)}
+              loading={notesHydratedFor !== userEmail}
+              onOpenNote={(id) => openNoteInScope(id, scope)}
+              onMoveItem={moveCalendarItem}
+            />
+          )}
+        </Suspense>
+      </div>
+    </div>
+  );
+  const boardEl = (scope: string) => viewMode === "table" || viewMode === "calendar" ? altViewEl(scope) : (
     <Suspense fallback={<PaneSkeleton label="Loading board" />}>
       <BoardView
         workspaceId={activeWorkspaceId}
@@ -2025,8 +2075,9 @@ export default function WorkspacePage({
         indexes={indexes}
         greetingName={greetingName}
         loading={notesHydratedFor !== userEmail}
-        view={viewMode}
+        view={viewMode === "list" ? "list" : "board"}
         onChangeView={setViewMode}
+        viewToggle={viewSwitcher}
         onShare={() => navigate("/org/org-aura-main/admin")}
         shareLabel="Share"
         moreItems={boardMoreItems(scope)}

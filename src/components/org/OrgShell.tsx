@@ -12,6 +12,7 @@ const NAV = [
   { to: "/admin", label: "Admin" },
   { to: "/agents", label: "Agents" },
   { to: "/workflows", label: "Workflows" },
+  { to: "/integrations", label: "Integrations" },
 ];
 
 /**

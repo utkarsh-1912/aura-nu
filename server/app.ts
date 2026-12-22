@@ -25,6 +25,12 @@ import { DuplicateMemberError, orgStoreFor, type OrgStore, type Severity } from 
 import { DestructiveSyncError, PgLegacyStore } from "./legacyStore";
 import { addTiming, captureException, logger as defaultLogger, requestContext, timed, type Logger } from "./observability";
 import { apiCachePolicy, compressionMiddleware, jsonErrorHandler, mountBodyParsers, mountRateLimits, serveDist, type RateLimitOptions } from "./httpPerf";
+import { createSsoAdminRouter, createSsoEnforcement, createSsoPublicRouter, ssoStoreFromFactory } from "./sso";
+import { createAskRouter } from "./askRoutes";
+import { lazyAskAiRouter } from "./ask/providers";
+import { MemoryEmbeddingCache, PgEmbeddingCache } from "./ask/embeddingCache";
+import { createCommentsRouter, createCommentStore } from "./comments";
+import { createIntegrationsRouter } from "./integrations";
 
 /**
  * Composition root for the HTTP API. api/index.ts (Vercel function + long-lived Node host) and
@@ -86,6 +92,19 @@ export function createApp(o: AppOptions) {
   // CSP is left to the hosting layer for now; other helmet defaults apply.
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(["/api", "/scim"], apiCachePolicy);
+
+  // Integrations. The public router (signed incoming webhooks, ICS feeds, OAuth callbacks) needs the raw body,
+  // so it is mounted before the JSON parsers and outside the /api auth middleware.
+  const integrations = createIntegrationsRouter({
+    dataDir: path.join(o.dataDir, "platform"),
+    pg,
+    env,
+    production: o.production,
+    orgRole: (orgId, email) => (db.active() ? orgs().roleOf(orgId, email) : Promise.resolve(null)),
+    orgsOf: async (email) => (db.active() ? (await orgs().membershipsOf(email)).map((m) => m.orgId) : []),
+    log: (msg, meta) => log.warn(msg, meta),
+  });
+  app.use("/hooks/integrations", (_req, _res, next) => void db.ready().then(() => next(), next), integrations.publicRouter);
   mountBodyParsers(app);
   mountRateLimits(app, { serverless: o.serverless, log, ...o.rateLimit });
 
@@ -102,16 +121,27 @@ export function createApp(o: AppOptions) {
   };
   app.use(["/api", "/scim"], waitForDb);
 
+  // SSO domain discovery is public (it answers before sign-in) and reveals only a provider id.
+  const ssoStore = ssoStoreFromFactory(createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg }));
+  app.use("/api/sso", createSsoPublicRouter({ store: ssoStore }));
+
   // Authentication: everything under /api except the health probe requires a verified identity.
   const authMiddleware = requireAuth(o.authConfig ?? readAuthConfig);
   app.use("/api", (req, res, next) => {
-    if (req.path === "/health") return next();
+    if (req.path === "/health" || req.path === "/sso/discover") return next();
     const t = performance.now();
     void authMiddleware(req, res, (err?: unknown) => {
       addTiming("auth", performance.now() - t);
       next(err as any);
     });
   });
+
+  // Enforce-SSO: reject password/Google sign-ins for domains whose org requires SSO.
+  app.use("/api", createSsoEnforcement({
+    store: ssoStore,
+    exemptEmails: (env.AURA_SSO_BREAK_GLASS_EMAILS ?? "").split(","),
+    skipPaths: ["/health", "/sso/discover"],
+  }));
 
   // ── Org authorisation + platform services ─────────────────────────────────
   const orgDeps = {
@@ -202,6 +232,14 @@ export function createApp(o: AppOptions) {
 
   // ── Org admin API (Postgres only: there is no file-backed org directory) ───
   const orgDb: RequestHandler = (_req, res, next) => (db.active() ? next() : void res.status(503).json(NO_ORG_STORE));
+
+  app.use("/api/org", orgDb, createSsoAdminRouter({
+    store: ssoStore,
+    access: asAdmin,
+    authConfig: o.authConfig ?? readAuthConfig,
+    audit: (orgId, email, action, meta) =>
+      void orgStore()?.appendAudit({ orgId, userEmail: email, action, resource: "sso", metadata: meta }).catch(() => undefined),
+  }));
 
   app.get("/api/org/:orgId", orgDb, asMember, (req, res) => {
     orgs().getOrg(req.params.orgId)
@@ -335,6 +373,24 @@ export function createApp(o: AppOptions) {
   app.use("/api/v2", createSyncRouter(platform.withOwnerRegistration(v2Store)));
   // Grantee access to shared notes: GET /api/v2/shares/note/:key/content, POST /api/v2/shares/with-me/leave.
   app.use("/api/v2/shares", createSharedNoteRouter({ grants: platform.grants, access: platform.accessChecker, notes: v2Store }));
+
+  // Threaded comments (role-checked against the same grants as sharing).
+  app.use("/api/v2/comments", createCommentsRouter({
+    store: createCommentStore(createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg })),
+    grants: platform.grants,
+    access: platform.accessChecker,
+  }));
+
+  // Ask your workspace: quota gate first, then retrieval + cited answers.
+  app.use("/api/ask", platform.aiGuard);
+  const askMemCache = new MemoryEmbeddingCache();
+  app.use("/api/ask", createAskRouter({
+    notes: v2Store,
+    getAiRouter: lazyAskAiRouter(env),
+    resolvePolicy: (email) => platform.resolvePolicy(email),
+    meter: platform.aiMeter,
+    embeddingCache: () => (db.sql() ? new PgEmbeddingCache(db.sql()!) : askMemCache),
+  }));
 
   // ── Legacy whole-set REST (folders still use it). Postgres when connected; dev without it: per-user JSON files. ──
   let pgLegacy: { sql: SqlClient; store: PgLegacyStore } | null = null;
@@ -470,6 +526,7 @@ export function createApp(o: AppOptions) {
   // ── Agent run audit records: per user, persisted in the platform store (Postgres aura_docs "agent_runs"). ──
   // Per-user workflows + run history (behind /api auth). Clients fall back to local-only when this is absent.
   app.use("/api/flows", createFlowsRouter({ dataDir: path.join(o.dataDir, "platform"), pg }));
+  app.use("/api/integrations", integrations.router);
 
   const agentRuns = createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg })<{
     ownerEmail: string; orgId: string | null; runId: string; createdAt: number; run: Record<string, unknown>;

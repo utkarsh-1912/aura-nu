@@ -6,7 +6,11 @@
       "destination": "/api/index.ts"
     },
     {
-      "source": "/((?!api/|.*\\..*).*)",
+      "source": "/hooks/(.*)",
+      "destination": "/api/index.ts"
+    },
+    {
+      "source": "/((?!api/|hooks/|.*\\..*).*)",
       "destination": "/index.html"
     }
   ],

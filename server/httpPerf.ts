@@ -44,6 +44,7 @@ export const BODY_LIMITS: Array<{ paths: string[]; limit: string }> = [
   { paths: ["/api/v2/notes"], limit: "2mb" }, // one note (content <= LIMITS.content) + metadata
   { paths: ["/api/ai", "/api/agents"], limit: "1mb" }, // prompt context
   { paths: ["/api/folders"], limit: "512kb" },
+  { paths: ["/api/integrations"], limit: "1mb" }, // note exports to connectors
 ];
 export const DEFAULT_BODY_LIMIT = "100kb";
 

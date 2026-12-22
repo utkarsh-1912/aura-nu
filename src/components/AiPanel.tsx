@@ -2,8 +2,9 @@ import { apiFetch } from "../lib/apiClient";
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import {
   Sparkles, RefreshCw, ListTodo, FileText, Languages, Tags, FolderPlus, BookOpen, Bot, Play, ExternalLink, FolderTree,
-  CheckSquare, ShieldAlert, History, PanelRightClose, PanelRight, ChevronDown, MessageSquare, Plus, Trash2,
+  CheckSquare, ShieldAlert, History, PanelRightClose, PanelRight, ChevronDown, MessageSquare, Plus, Trash2, Search,
 } from "lucide-react";
+import { AskPanel } from "../features/ask";
 import { Alert, Button, IconButton, Textarea, Badge, EmptyState, Menu, cn } from "../ui";
 import { SectionLabel, LoadingLines, RunStatusBadge, RunTimeline } from "./ai/parts";
 import { classifyAiFailure, describePolicy, invalidateAiUsage, useAiUsage, formatReset, type AiFailure } from "./ai/usage";
@@ -143,7 +144,8 @@ function relativeTime(iso: string) {
   return new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
-type View = "chat" | "agents";
+type View = "chat" | "ask" | "agents";
+const VIEW_LABEL: Record<View, string> = { chat: "Chat", ask: "Ask your workspace", agents: "Agents" };
 type Streaming = { convId: string; text: string; model?: string } | null;
 
 export default function AiPanel({
@@ -867,6 +869,7 @@ export default function AiPanel({
           <Menu
             items={[
               { id: "chat", label: "Chat", icon: <MessageSquare size={14} />, onSelect: () => setView("chat") },
+              { id: "ask", label: "Ask your workspace", icon: <Search size={14} />, onSelect: () => setView("ask") },
               { id: "agents", label: "Agents", icon: <Bot size={14} />, onSelect: () => setView("agents") },
               ...(onNavigateToAgentStudio ? ["separator" as const, { id: "studio", label: "Open Agent Studio", icon: <ExternalLink size={14} />, onSelect: onNavigateToAgentStudio }] : []),
             ]}
@@ -874,11 +877,11 @@ export default function AiPanel({
               <button
                 {...props}
                 type="button"
-                aria-label={`Assistant view: ${view === "chat" ? "Chat" : "Agents"}`}
+                aria-label={`Assistant view: ${VIEW_LABEL[view]}`}
                 className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
               >
                 <PanelRight size={16} aria-hidden />
-                <span className="text-fg">{view === "chat" ? "Chat" : "Agents"}</span>
+                <span className="text-fg">{VIEW_LABEL[view]}</span>
                 <ChevronDown size={12} aria-hidden />
               </button>
             )}
@@ -917,6 +920,14 @@ export default function AiPanel({
       </div>
 
       {/* Body */}
+      {view === "ask" ? (
+        <AskPanel
+          className="min-h-0 flex-1"
+          scope={activeWorkspaceId ? { workspaceIds: [activeWorkspaceId] } : undefined}
+          onOpenCitation={(src) => onSelectNote?.(src.noteId)}
+          onSaveAsNote={onCreateDoc ? ({ title, content }) => onCreateDoc(title, content) : undefined}
+        />
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex-1 space-y-5 overflow-y-auto px-4 py-3">
           {quotaExhausted && usageData && (
@@ -1136,6 +1147,7 @@ export default function AiPanel({
           />
         )}
       </div>
+      )}
     </div>
   );
 }

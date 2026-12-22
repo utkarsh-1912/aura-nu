@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Bold,
   Italic,
@@ -49,11 +50,12 @@ import {
   VolumeX,
   PenTool,
   Users,
+  MessageSquare,
 } from "lucide-react";
 import { Note, Workspace, Folder, Settings } from "../types";
 import CodeBlockContainer from "./CodeBlockContainer";
 import TableContainer from "./TableContainer";
-import { Alert, Badge, Button, IconButton, Kbd, Segmented, cn } from "../ui";
+import { Alert, Badge, Button, IconButton, Kbd, Segmented, Sheet, cn } from "../ui";
 import type { Editor as TipTapEditor, AnyExtension } from "@tiptap/core";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import NoteBodyEditor, { type NoteBodyCollab } from "../features/editor/NoteBodyEditor";
@@ -98,6 +100,8 @@ export interface EditorExtras {
 }
 
 interface EditorAreaProps {
+  /** Signed-in user; enables threaded comments on the note. */
+  currentUserEmail?: string;
   note: Note | null;
   onUpdateNote: (updatedNote: Note) => void;
   onOpenAiAssistant: () => void;
@@ -119,7 +123,12 @@ interface EditorAreaProps {
   extras?: EditorExtras;
 }
 
+// "Send to…" (Slack, email, issue trackers) is loaded only when a note toolbar renders.
+const SendToMenu = lazy(() => import("../features/integrations/SendToMenu"));
+const CommentsPanel = lazy(() => import("../features/comments/CommentsPanel"));
+
 export default function EditorArea({
+  currentUserEmail,
   note,
   onUpdateNote,
   onOpenAiAssistant,
@@ -140,6 +149,7 @@ export default function EditorArea({
   settings,
   extras,
 }: EditorAreaProps) {
+  const navigate = useNavigate();
   const [tiptapOn] = useFlag(FLAG_TIPTAP_EDITOR);
   const [encryptOpen, setEncryptOpen] = useState(false);
   const encrypted = isEncryptedNote(note);
@@ -162,6 +172,7 @@ export default function EditorArea({
   const [findWithReplace, setFindWithReplace] = useState(false);
   const [imageNotice, setImageNotice] = useState<{ title: string; text: string } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
 
   // Live collaboration (flag `aura-flag-live-collab`, TipTap only, needs src/features/sharing/collab.ts).
   const [collabFlag] = useFlag(FLAG_LIVE_COLLAB);
@@ -2018,6 +2029,27 @@ export default function EditorArea({
                 />
               )}
 
+              {currentUserEmail && !note.isTrashed && (
+                <IconButton
+                  label="Comments"
+                  aria-haspopup="dialog"
+                  aria-pressed={commentsOpen}
+                  onClick={() => setCommentsOpen((o) => !o)}
+                  className="max-md:!h-10 max-md:!w-10"
+                >
+                  <MessageSquare size={15} />
+                </IconButton>
+              )}
+
+              {!note.isTrashed && (
+                <Suspense fallback={null}>
+                  <SendToMenu
+                    note={{ id: note.id, title: note.title || "Untitled Note", content: note.content }}
+                    onOpenIntegrations={() => navigate("/integrations")}
+                  />
+                </Suspense>
+              )}
+
               {hasShareDialog && !note.isTrashed && (
                 <IconButton
                   label="Share"
@@ -3029,6 +3061,21 @@ export default function EditorArea({
         onClose={() => setIsImageModalOpen(false)}
         onInsert={insertImage}
       />
+      {currentUserEmail && (
+        <Sheet open={commentsOpen} onClose={() => setCommentsOpen(false)} title="Comments" width={400}>
+          {commentsOpen && (
+            <Suspense fallback={<div className="p-4 text-[13px] text-fg-muted">Loading comments…</div>}>
+              <CommentsPanel
+                noteRef={note.id}
+                currentUserEmail={currentUserEmail}
+                documentText={note.content}
+                onClose={() => setCommentsOpen(false)}
+              />
+            </Suspense>
+          )}
+        </Sheet>
+      )}
+
       {hasShareDialog && (
         <ShareDialogHost noteId={note.id} noteTitle={note.title || "Untitled Note"} open={shareOpen} onClose={() => setShareOpen(false)} />
       )}

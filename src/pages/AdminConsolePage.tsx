@@ -1,6 +1,6 @@
 import React from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Activity, BarChart3, Building2, CreditCard, KeyRound, ShieldCheck, Users } from "lucide-react";
+import { Activity, BarChart3, Building2, CreditCard, Fingerprint, KeyRound, ShieldCheck, Users } from "lucide-react";
 import { Alert, Breadcrumbs, PageHeader, Select, cn } from "../ui";
 import { ErrorAlert, OrgGate, OrgTopBar } from "../components/org/OrgShell";
 import { ApiError, useMembers, useOrg, useResolvedOrgId } from "../components/org/orgApi";
@@ -10,6 +10,7 @@ import DepartmentsSection from "../components/admin/DepartmentsSection";
 import AuditSection from "../components/admin/AuditSection";
 import AiPolicySection from "../components/admin/AiPolicySection";
 import ScimSection from "../components/admin/ScimSection";
+import { SsoSettingsSection } from "../features/sso";
 import { BillingSection, UsageSection } from "../components/admin/UsageBillingSection";
 
 export interface AdminConsolePageProps {
@@ -19,12 +20,13 @@ export interface AdminConsolePageProps {
   onNavigateBack: () => void;
 }
 
-type SectionId = "members" | "departments" | "audit" | "ai-policy" | "scim" | "usage" | "billing";
+type SectionId = "members" | "departments" | "audit" | "ai-policy" | "sso" | "scim" | "usage" | "billing";
 
 const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode; group: string }[] = [
   { id: "members", label: "Members", icon: <Users size={15} />, group: "People" },
   { id: "departments", label: "Departments", icon: <Building2 size={15} />, group: "People" },
   { id: "ai-policy", label: "AI policy", icon: <ShieldCheck size={15} />, group: "Security" },
+  { id: "sso", label: "Single sign-on", icon: <Fingerprint size={15} />, group: "Security" },
   { id: "scim", label: "SCIM provisioning", icon: <KeyRound size={15} />, group: "Security" },
   { id: "audit", label: "Audit log", icon: <Activity size={15} />, group: "Security" },
   { id: "usage", label: "Usage and plan", icon: <BarChart3 size={15} />, group: "Plan" },
@@ -119,6 +121,7 @@ function AdminConsole({ orgId, userEmail }: { orgId: string; userEmail: string }
             {section === "departments" && <DepartmentsSection />}
             {section === "audit" && <AuditSection />}
             {section === "ai-policy" && <AiPolicySection />}
+            {section === "sso" && <SsoSettingsSection orgId={orgId} />}
             {section === "scim" && <ScimSection />}
             {section === "usage" && <UsageSection />}
             {section === "billing" && <BillingSection />}

@@ -4,9 +4,11 @@
  * Nothing here is simulated: statuses and test results come from /api/integrations.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Activity, Copy, ExternalLink, Plug, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { WORKSPACE_HOME } from "../components/org/OrgShell";
+import { Activity, ArrowLeft, Copy, ExternalLink, Plug, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
 import {
-  Alert, Badge, Button, DataTable, Dialog, EmptyState, Field, Input, PageHeader, Segmented, Select, Sheet, Skeleton, type Column, type TabItem,
+  Alert, Badge, Button, DataTable, Dialog, EmptyState, Field, IconButton, Input, LogoMark, PageHeader, Segmented, Select, Sheet, Skeleton, type Column, type TabItem,
 } from "../ui";
 import { createIntegrationsApi, describeError, type FetchFn, type IntegrationsApi } from "../features/integrations/api";
 import type { ActivityEntry, ConnectionInfo, ConnectorCategory, ConnectorField, ConnectorInfo, IntegrationsOverview, RevealOnce } from "../features/integrations/types";
@@ -58,6 +60,19 @@ function CopyField({ label, value }: { label: string; value: string }) {
         </div>
       )}
     </Field>
+  );
+}
+
+function IntegrationsTopBar() {
+  const navigate = useNavigate();
+  return (
+    <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
+      <IconButton label="Back to workspace" onClick={() => navigate(WORKSPACE_HOME)} className="h-10 w-10 sm:h-8 sm:w-8">
+        <ArrowLeft size={16} />
+      </IconButton>
+      <LogoMark size={20} />
+      <span className="text-[13px] font-medium text-fg">Integrations</span>
+    </header>
   );
 }
 
@@ -187,6 +202,7 @@ export default function IntegrationsPage({ fetchFn, api: apiProp }: { fetchFn?: 
 
   return (
     <div className="flex min-h-full flex-col bg-surface">
+      <IntegrationsTopBar />
       <PageHeader
         title="Integrations"
         description="Connect Aura to the tools your team uses. Credentials are encrypted on the server and never sent back to the browser."

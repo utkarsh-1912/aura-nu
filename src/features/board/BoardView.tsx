@@ -43,6 +43,8 @@ export interface BoardViewProps {
   onChangeView: (v: BoardViewMode) => void;
   /** Hide the board/list toggle (phones always use the board on Home). */
   hideViewToggle?: boolean;
+  /** Replaces the built-in board/list toggle (e.g. a Board/Table/Calendar/List switcher). */
+  viewToggle?: React.ReactNode;
   onShare: () => void;
   shareLabel?: string;
   moreItems: MenuEntry[];
@@ -171,7 +173,7 @@ function CardGrid({
 export default function BoardView(props: BoardViewProps) {
   const {
     workspaceId, workspaceName, scope, scopeTitle, notes, folders, indexes, greetingName, loading, view, onChangeView,
-    hideViewToggle, onShare, shareLabel = "Share", moreItems, onNewNote, onAskAi, onOpenNote, defaultFolderId,
+    hideViewToggle, viewToggle, onShare, shareLabel = "Share", moreItems, onNewNote, onAskAi, onOpenNote, defaultFolderId,
   } = props;
   const now = useMinute();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -326,7 +328,8 @@ export default function BoardView(props: BoardViewProps) {
       <header className="flex h-14 shrink-0 items-center gap-2 px-5">
         <h1 className="min-w-0 flex-1 truncate text-[18px] font-semibold text-fg">{title}</h1>
         <Button variant="ghost" size="sm" onClick={onShare}>{shareLabel}</Button>
-        {!hideViewToggle && (
+        {!hideViewToggle && viewToggle}
+        {!hideViewToggle && !viewToggle && (
           <Segmented<BoardViewMode>
             value={view}
             onChange={onChangeView}

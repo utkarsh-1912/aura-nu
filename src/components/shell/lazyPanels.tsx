@@ -22,6 +22,8 @@ const loaders = {
   history: once(() => import("../views/VersionHistoryDrawer")),
   ink: once(() => import("./SketchDialog")),
   board: once(() => import("../../features/board/BoardView")),
+  table: once(() => import("../../features/views/TableView").then((m) => ({ default: m.TableView }))),
+  calendar: once(() => import("../../features/views/CalendarView").then((m) => ({ default: m.CalendarView }))),
 };
 
 export type PanelId = keyof typeof loaders;
@@ -46,6 +48,8 @@ export const LazyImportPanel = lazy(loaders.importer);
 export const LazyVersionHistoryDrawer = lazy(loaders.history);
 export const LazySketchDialog = lazy(loaders.ink);
 export const LazyBoardView = lazy(loaders.board);
+export const LazyTableView = lazy(loaders.table);
+export const LazyCalendarView = lazy(loaders.calendar);
 
 // ---- Suspense fallbacks (shapes match the real panels so nothing jumps) ----
 

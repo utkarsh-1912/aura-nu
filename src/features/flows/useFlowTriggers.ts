@@ -6,6 +6,9 @@ import { createFlowRuntime } from "./services";
 import { getFlowSession, readScheduleFires, writeScheduleFire } from "./session";
 import { TriggerEngine } from "./triggers";
 import { toNoteRef, StorageIdempotencyStore, type NoteLike } from "./workspaceApi";
+import { installIntegrationRunner } from "../integrations/runner";
+import { matchWebhookFlows, useWebhookTriggers } from "../integrations/webhookTriggers";
+import { createIntegrationsApi } from "../integrations/api";
 
 /**
  * Always the real Aura AI API (every session is a signed-in account). When the API is unavailable
@@ -88,6 +91,27 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
     if (!enabled) return;
     rt.engine.ingestNotes(notes.filter((n) => !n.isTrashed).map(toNoteRef));
   }, [notes, enabled, rt]);
+
+  // Integration actions (Slack, email, issue trackers...) need the runner; without it they fail loudly, never silently.
+  useEffect(() => { if (enabled) void installIntegrationRunner().catch(() => undefined); }, [enabled]);
+
+  // Incoming webhooks are queued on the server; while the app is open, matching enabled flows run on each event.
+  const integrationsApi = useMemo(() => createIntegrationsApi(apiFetch), []);
+  useWebhookTriggers({
+    api: integrationsApi,
+    userEmail,
+    enabled,
+    onEvent: async (ev) => {
+      if (rt.library.isKilled()) return;
+      for (const f of matchWebhookFlows(rt.library.list(), ev)) {
+        await rt.runtime.start(
+          f.graph,
+          { payload: { event: ev.event, connectionId: ev.connectionId, data: ev.payload as Record<string, unknown> } },
+          { startedBy: "trigger:webhook", trigger: { kind: "webhook" } },
+        );
+      }
+    },
+  });
 
   return { library: rt.library };
 }
