@@ -15,7 +15,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./editor.css";
 import type { Editor, AnyExtension } from "@tiptap/core";
-import type { AuraEditorHandle, SlashState, WikiSuggestState } from "../../editor/AuraEditor";
+import type { AuraEditorComments, AuraEditorHandle, SlashState, WikiSuggestState } from "../../editor/AuraEditor";
 import { htmlToMarkdown } from "../../core/markdown";
 import { Skeleton } from "../../ui";
 import { rankTitleSuggestions, type SuggestNote, type Suggestion } from "./wikiSuggest";
@@ -49,6 +49,8 @@ export interface NoteBodyEditorProps {
   /** An image file was pasted. */
   onImageFile?: (file: File) => void;
   collab?: NoteBodyCollab | null;
+  /** Inline comment highlights + selection "Comment" action, passed through to AuraEditor. */
+  comments?: AuraEditorComments;
 }
 
 /** Executes a slash command on the TipTap editor after removing the "/query" text. */
@@ -72,7 +74,7 @@ export function runSlashCommand(editor: Editor, id: SlashCommandId, range: { fro
 }
 
 export default function NoteBodyEditor({
-  noteId, value, readOnly, notes, onChange, onOpenLink, onEditorReady, onRequestImage, onRequestLink, onImageFile, collab,
+  noteId, value, readOnly, notes, onChange, onOpenLink, onEditorReady, onRequestImage, onRequestLink, onImageFile, collab, comments,
 }: NoteBodyEditorProps) {
   const handle = useRef<AuraEditorHandle>(null);
   const dirty = useRef(false);
@@ -202,6 +204,7 @@ export default function NoteBodyEditor({
           onLinkShortcut={onRequestLink}
           extraExtensions={collab?.extensions}
           collaborating={!!collab}
+          comments={comments}
         />
       </Suspense>
       {suggest && options.length > 0 && (

@@ -4,6 +4,7 @@
  * chain depth), rate limit, global kill switch. Timers are injectable so tests use fake timers.
  */
 import type { FlowGraph, NoteRef, TriggerKind } from "../../flow/types";
+import type { CalendarEvent } from "../integrations/types";
 
 export interface TriggerFlow { id: string; enabled: boolean; graph: FlowGraph }
 export interface RunMeta { trigger: TriggerKind; chain: string[]; catchUp?: boolean; missed?: number }
@@ -34,7 +35,39 @@ export interface TriggerOptions {
   onScheduleFire?: (flowId: string, at: number) => void;
   /** Upper bound when counting missed occurrences (only one catch-up run is started regardless). */
   maxMissedCount?: number;
+  /** calendar.event_starting: whether this fire key already ran (persisted by the host, survives reloads). */
+  calendarFired?: (key: string) => boolean;
+  onCalendarFire?: (key: string, at: number) => void;
+  /** calendar.event_starting still fires this long after the event started (app opened late). Default 10 min. */
+  calendarLateMs?: number;
 }
+
+// ── calendar.event_starting ───────────────────────────────────────────────
+
+export interface CalendarTriggerConfig { minutesBefore: number; titleContains: string; connectionId: string; includeAllDay: boolean }
+
+/** config.minutesBefore (0..240, default 5), titleContains (case-insensitive), connectionId, includeAllDay ("true"). */
+export function calendarTriggerConfig(config: Record<string, string> | undefined): CalendarTriggerConfig {
+  const raw = config?.minutesBefore?.trim();
+  const n = raw && /^\d{1,3}$/.test(raw) ? Number(raw) : 5;
+  return {
+    minutesBefore: Math.min(240, n),
+    titleContains: (config?.titleContains ?? "").trim().toLowerCase(),
+    connectionId: (config?.connectionId ?? "").trim(),
+    includeAllDay: config?.includeAllDay === "true",
+  };
+}
+export const calendarEventStartMs = (e: Pick<CalendarEvent, "start" | "allDay">) => Date.parse(e.allDay ? `${e.start}T00:00:00` : e.start);
+/** De-duplication key: one run per flow per event occurrence (a rescheduled event fires again). */
+export const calendarFireKey = (flowId: string, e: Pick<CalendarEvent, "id" | "start">) => `${flowId}|${e.id}|${e.start}`;
+export function calendarMatches(c: CalendarTriggerConfig, e: CalendarEvent): boolean {
+  if (e.allDay && !c.includeAllDay) return false;
+  if (c.connectionId && e.connectionId !== c.connectionId) return false;
+  if (c.titleContains && !e.title.toLowerCase().includes(c.titleContains)) return false;
+  return true;
+}
+/** Furthest ahead the engine arms a timer; later events are re-armed by the next poll. */
+const CALENDAR_ARM_HORIZON_MS = 6 * 3_600_000;
 
 // ── cron-lite ──────────────────────────────────────────────────────────────
 
@@ -108,11 +141,14 @@ export class TriggerEngine {
   private sched = new Map<string, unknown>();
   private recent = new Map<string, number[]>();
   private caughtUp = new Set<string>();
-  private o: Required<Omit<TriggerOptions, "onLog" | "onSkip" | "lastScheduleFire" | "onScheduleFire">> & Pick<TriggerOptions, "onLog" | "onSkip" | "lastScheduleFire" | "onScheduleFire">;
+  private calEvents: CalendarEvent[] = [];
+  private calTimers = new Map<string, unknown>();
+  private calFired = new Set<string>();
+  private o: Required<Omit<TriggerOptions, "onLog" | "onSkip" | "lastScheduleFire" | "onScheduleFire" | "calendarFired" | "onCalendarFire">> & Pick<TriggerOptions, "onLog" | "onSkip" | "lastScheduleFire" | "onScheduleFire" | "calendarFired" | "onCalendarFire">;
 
   constructor(opts: TriggerOptions) {
     this.o = {
-      debounceMs: 2000, selfWriteWindowMs: 15_000, maxChain: 3, maxRunsPerMinute: 10, maxQueue: 20, maxMissedCount: 1000,
+      debounceMs: 2000, selfWriteWindowMs: 15_000, maxChain: 3, maxRunsPerMinute: 10, maxQueue: 20, maxMissedCount: 1000, calendarLateMs: 10 * 60_000,
       now: Date.now, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h as any), ...opts,
     } as any;
   }
@@ -125,7 +161,7 @@ export class TriggerEngine {
 
   setKillSwitch(on: boolean) {
     this.killed = on;
-    if (on) { this.clearPending(); this.clearSchedules(); } else this.armSchedules();
+    if (on) { this.clearPending(); this.clearSchedules(); this.clearCalendar(); } else { this.armSchedules(); this.armCalendar(); }
   }
   isKilled() { return this.killed; }
 
@@ -134,9 +170,62 @@ export class TriggerEngine {
     for (const [id, p] of this.pending) if (!flows.some((f) => f.id === p.flow.id && f.enabled)) { this.o.clearTimer(p.timer); this.pending.delete(id); }
     this.clearSchedules();
     this.armSchedules();
+    this.armCalendar();
   }
 
-  dispose() { this.clearPending(); this.clearSchedules(); }
+  dispose() { this.clearPending(); this.clearSchedules(); this.clearCalendar(); }
+  private clearCalendar() { for (const h of this.calTimers.values()) this.o.clearTimer(h); this.calTimers.clear(); }
+
+  /** True when an enabled flow starts on calendar.event_starting (hosts poll the calendar only then). */
+  hasCalendarFlows() { return this.flows.some((f) => f.enabled && triggerOf(f.graph)?.kind === "calendar.event_starting"); }
+
+  /**
+   * Latest upcoming events (GET /api/integrations/calendar/upcoming). Each matching flow runs once per event
+   * occurrence, `minutesBefore` before it starts; due fires run now, later ones get a timer.
+   */
+  ingestCalendarEvents(events: CalendarEvent[]) {
+    this.calEvents = events.slice(0, 500);
+    this.armCalendar();
+  }
+
+  private armCalendar() {
+    this.clearCalendar();
+    if (this.killed) return;
+    const now = this.o.now();
+    for (const flow of this.flows) {
+      const t = triggerOf(flow.graph);
+      if (!flow.enabled || t?.kind !== "calendar.event_starting") continue;
+      const c = calendarTriggerConfig(t.config);
+      for (const ev of this.calEvents) {
+        if (!calendarMatches(c, ev)) continue;
+        const start = calendarEventStartMs(ev);
+        if (!Number.isFinite(start) || now >= start + this.o.calendarLateMs) continue;
+        const k = calendarFireKey(flow.id, ev);
+        if (this.calFired.has(k) || this.o.calendarFired?.(k)) continue;
+        const fireAt = start - c.minutesBefore * 60_000;
+        if (fireAt <= now) { this.fireCalendar(flow, ev, c, k); continue; }
+        if (fireAt - now > CALENDAR_ARM_HORIZON_MS) continue;
+        const step = () => {
+          this.calTimers.delete(k);
+          if (this.killed) return;
+          const left = fireAt - this.o.now();
+          if (left > 1000) { this.calTimers.set(k, this.o.setTimer(step, Math.min(left, 60_000))); return; }
+          this.fireCalendar(flow, ev, c, k);
+        };
+        this.calTimers.set(k, this.o.setTimer(step, Math.min(fireAt - now, 60_000)));
+      }
+    }
+  }
+
+  private fireCalendar(flow: TriggerFlow, ev: CalendarEvent, c: CalendarTriggerConfig, k: string) {
+    if (this.calFired.has(k)) return;
+    const at = this.o.now();
+    this.calFired.add(k);
+    if (this.calFired.size > 2000) this.calFired.delete(this.calFired.values().next().value as string);
+    try { this.o.onCalendarFire?.(k, at); } catch { /* host persistence failure must not block the run */ }
+    const payload = { event: { ...ev }, minutesBefore: c.minutesBefore, startsInMinutes: Math.round((calendarEventStartMs(ev) - at) / 60_000) };
+    void this.enqueue(flow, { payload }, { trigger: "calendar.event_starting", chain: [flow.id] });
+  }
   private clearPending() { for (const p of this.pending.values()) this.o.clearTimer(p.timer); this.pending.clear(); }
   private clearSchedules() { for (const h of this.sched.values()) this.o.clearTimer(h); this.sched.clear(); }
 

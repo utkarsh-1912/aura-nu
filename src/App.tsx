@@ -15,6 +15,7 @@ import {
   loadOrgHubPage,
   loadWorkflowStudioPage,
   loadIntegrationsPage,
+  loadMeetingsPage,
   loadWorkspacePage,
 } from "./features/auth/prefetch";
 
@@ -29,6 +30,8 @@ const AdminConsolePage = lazy(loadAdminConsolePage);
 const AgentStudioPage = lazy(loadAgentStudioPage);
 const WorkflowStudioPage = lazy(loadWorkflowStudioPage);
 const IntegrationsPage = lazy(loadIntegrationsPage);
+const MeetingsPage = lazy(loadMeetingsPage);
+const InboxPage = lazy(() => import("./pages/InboxPage"));
 const DesignSystemPage = lazy(loadDesignSystemPage);
 
 type MarketingProps = { theme: "light" | "dark"; onSetTheme: (t: "light" | "dark" | "system") => void };
@@ -166,6 +169,8 @@ function AppRoutes() {
         <Route path="/org/:orgId/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
         <Route path="/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
         <Route path="/integrations" element={<Guard><IntegrationsPage /></Guard>} />
+        <Route path="/meetings" element={<Guard><MeetingsPage userEmail={email} /></Guard>} />
+        <Route path="/inbox" element={<Guard><InboxPage userEmail={email} /></Guard>} />
         {import.meta.env.DEV && (
           <Route
             path="/design"

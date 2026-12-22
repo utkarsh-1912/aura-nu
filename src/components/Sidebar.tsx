@@ -33,6 +33,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
+  Inbox,
+  Mic,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { AuraModePicker, Avatar, Button, Dialog, IconButton, Logo, Menu, cn } from "../ui";
@@ -742,6 +744,8 @@ function Sidebar({
     "separator",
     { id: "agents", label: "Agent Studio", icon: <Bot size={14} />, onSelect: () => navigate("/org/org-aura-main/agents") },
     { id: "workflows", label: "Workflow Studio", icon: <Workflow size={14} />, onSelect: () => navigate("/workflows") },
+    { id: "inbox", label: "Inbox", icon: <Inbox size={14} />, onSelect: () => navigate("/inbox") },
+    { id: "meetings", label: "Meetings", icon: <Mic size={14} />, onSelect: () => navigate("/meetings") },
     { id: "integrations", label: "Integrations", icon: <Plug size={14} />, onSelect: () => navigate("/integrations") },
     { id: "org", label: "Organization Hub", icon: <Building2 size={14} />, onSelect: () => navigate("/org/org-aura-main") },
     { id: "admin", label: "Admin console", icon: <Shield size={14} />, onSelect: () => navigate("/org/org-aura-main/admin") },

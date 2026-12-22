@@ -17,6 +17,7 @@ export type IntegrationActionId =
   | "list_repos"
   | "list_teams"
   | "create_event"
+  | "list_events"
   | "export_note"
   | "import_note";
 
@@ -131,4 +132,60 @@ export interface CalendarItem {
   end?: string;
   description?: string;
   completed?: boolean;
+}
+
+// ── Calendar events (GET /api/integrations/calendar/upcoming) ─────────────
+
+export interface CalendarAttendee {
+  name: string | null;
+  email: string | null;
+  response: "accepted" | "declined" | "tentative" | "none";
+  organizer: boolean;
+  /** The connected account itself (Google reports it; Microsoft does not). */
+  self: boolean;
+}
+
+/** One upcoming event from a connected Google Calendar or Microsoft 365 account. */
+export interface CalendarEvent {
+  /** `<connectionId>:<providerEventId>`: unique across connections; trigger de-duplication uses it. */
+  id: string;
+  providerEventId: string;
+  connectionId: string;
+  connectorId: string;
+  title: string;
+  /** ISO date-time (UTC), or YYYY-MM-DD when allDay. */
+  start: string;
+  end: string;
+  allDay: boolean;
+  attendees: CalendarAttendee[];
+  organizer: { name: string | null; email: string | null } | null;
+  /** https join link (Meet, Teams, Zoom...) when the provider or the location/description has one. */
+  conferenceUrl: string | null;
+  location: string | null;
+  /** https link to the event in the provider's calendar. */
+  htmlLink: string | null;
+}
+
+export interface CalendarSourceStatus {
+  connectionId: string;
+  connectorId: string;
+  label: string;
+  account: string | null;
+  ok: boolean;
+  code?: string;
+  message?: string;
+  count: number;
+}
+
+export interface UpcomingCalendar {
+  /**
+   * ok: every connection answered. partial: some failed (see sources). error: all failed.
+   * not_connected: a calendar connector can be connected but none is. requires_setup: no calendar connector is configured on the server.
+   */
+  status: "ok" | "partial" | "error" | "not_connected" | "requires_setup";
+  window: { from: string; to: string; hours: number };
+  events: CalendarEvent[];
+  sources: CalendarSourceStatus[];
+  /** Calendar connectors and the server env vars each still needs (empty = can be connected now). */
+  connectors: { connectorId: string; name: string; available: boolean; missingEnv: string[] }[];
 }

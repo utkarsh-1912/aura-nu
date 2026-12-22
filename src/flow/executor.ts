@@ -54,6 +54,15 @@ export interface ApprovalDecision {
   deciderRoles?: string[];
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** Rendered, normalised assignee of an approval node; undefined when absent or not an email address. */
+export function approvalAssignee(node: ApprovalNode, ctx: Record<string, unknown>): string | undefined {
+  if (!node.assignee) return undefined;
+  let v: string;
+  try { v = renderString(node.assignee, ctx).trim().toLowerCase(); } catch { return undefined; }
+  return v.length <= 320 && EMAIL_RE.test(v) ? v : undefined;
+}
+
 class PauseSignal extends Error {}
 class CancelSignal extends Error {}
 class BudgetSignal extends Error {}
@@ -143,6 +152,7 @@ export class FlowExecutor {
     const rec = steps.find((s) => s.key === stepKey);
     if (!rec || rec.status !== "waiting" || !rec.approval) throw new Error(`no pending approval '${stepKey}'`);
     if (d.deciderRoles && !d.deciderRoles.includes(rec.approval.role)) throw new Error(`decider lacks required role '${rec.approval.role}'`);
+    if (rec.approval.assignee && d.by.trim().toLowerCase() !== rec.approval.assignee) throw new Error(`only ${rec.approval.assignee} can decide this approval`);
     rec.status = d.approved ? "approved" : "rejected";
     rec.approval = { ...rec.approval, decidedBy: d.by, comment: d.comment };
     rec.endedAt = new Date(this.now()).toISOString();
@@ -315,14 +325,14 @@ class Session {
   }
 
   /** Human gate. Throws PauseSignal until a decision is recorded. Returns true when approved. */
-  private async gate(key: string, meta: { nodeId: string; role: string; reason: string; timeoutMs: number; title: string }): Promise<boolean> {
+  private async gate(key: string, meta: { nodeId: string; role: string; reason: string; timeoutMs: number; title: string; assignee?: string }): Promise<boolean> {
     if (this.run.dryRun) return true; // nothing is written in dry-run
     let rec = this.steps.get(key);
     const nowMs = this.ex.internals.now();
     if (!rec) {
       rec = this.mkRec(key, { nodeId: meta.nodeId, nodeType: "gate", title: meta.title });
       rec.status = "waiting";
-      rec.approval = { role: meta.role, reason: meta.reason, requestedAt: new Date(nowMs).toISOString(), expiresAt: new Date(nowMs + meta.timeoutMs).toISOString() };
+      rec.approval = { role: meta.role, reason: meta.reason, requestedAt: new Date(nowMs).toISOString(), expiresAt: new Date(nowMs + meta.timeoutMs).toISOString(), ...(meta.assignee ? { assignee: meta.assignee } : {}) };
       this.steps.set(key, rec);
       await this.deps.store.putStep(rec);
       throw new PauseSignal();
@@ -511,12 +521,13 @@ class Session {
     else {
       await this.checkpoint();
       const message = node.message ? renderString(node.message, s.ctx) : `Approval required from role '${node.role}'`;
-      const ok = await this.gate(`${key}#approval`, { nodeId: node.id, role: node.role, reason: message, timeoutMs: node.timeoutMs, title: node.label ?? node.id });
+      const assignee = approvalAssignee(node, s.ctx);
+      const ok = await this.gate(`${key}#approval`, { nodeId: node.id, role: node.role, reason: message, timeoutMs: node.timeoutMs, title: node.label ?? node.id, assignee });
       const g = this.steps.get(`${key}#approval`);
       rec = this.mkRec(key, meta());
       Object.assign(rec, {
         status: "completed", port: ok ? "ok" : "error", endedAt: new Date(this.ex.internals.now()).toISOString(),
-        output: { approved: ok, decidedBy: g?.approval?.decidedBy ?? "dry-run", comment: g?.approval?.comment ?? null, reason: message },
+        output: { approved: ok, decidedBy: g?.approval?.decidedBy ?? "dry-run", comment: g?.approval?.comment ?? null, reason: message, assignee: g?.approval?.assignee ?? assignee ?? null, decidedAt: g?.endedAt ?? null },
       });
       this.steps.set(key, rec);
       await this.deps.store.putStep(rec);

@@ -1,5 +1,5 @@
 /** Typed client for /api/integrations. `fetchFn` is apiFetch in the app and a stub in tests. */
-import type { ActionResult, ActivityEntry, CalendarItem, ConnectionInfo, IncomingEvent, IntegrationsOverview, RevealOnce } from "./types";
+import type { ActionResult, ActivityEntry, CalendarItem, ConnectionInfo, IncomingEvent, IntegrationsOverview, RevealOnce, UpcomingCalendar } from "./types";
 
 export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -65,6 +65,8 @@ export function createIntegrationsApi(fetchFn: FetchFn, base = "/api/integration
       }
     },
     publishCalendar: (id: string, items: CalendarItem[]) => call<{ ok: boolean; count: number }>("PUT", `/connections/${enc(id)}/calendar-items`, { items }),
+    /** Upcoming events from every calendar connection the user can use, merged and sorted by start. */
+    upcomingCalendar: (hours = 24) => call<UpcomingCalendar>("GET", `/calendar/upcoming?hours=${Math.min(168, Math.max(1, Math.round(hours)))}`),
     events: (after: number) => call<{ events: IncomingEvent[]; cursor: number }>("GET", `/events?after=${Math.max(0, Math.floor(after))}`),
     /** Starts OAuth: the server sets a short-lived browser-binding cookie, so call it from the app origin. */
     startOAuth: (connectorId: string, input: { label?: string; config?: Record<string, string>; orgId?: string }) =>

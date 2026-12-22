@@ -168,7 +168,95 @@ const supervisedTriage = build(
 );
 supervisedTriage.flow.policy.requireCriticBeforeWrites = true;
 
-export const FLOW_TEMPLATES: FlowTemplate[] = [meetingActions, inboxTriage, weeklyDigest, dlpOnPublish, research, researchCritic, supervisedTriage, meetingTasksTemplate()];
+// Expressions allow at most two nested calls (src/flow/expr.ts LIMITS.maxDepth), so these stay flat.
+/** Rest of the line after `label` in `src` ('' when the label is absent). Keeps the leading space. */
+const lineAfter = (src: string, label: string) => `split(split(${src}, '${label}')[1] ?? '', '\\n')[0]`;
+const noteDay = "slice(note.updatedAt ?? '', 0, 10)";
+
+const docReview = build(
+  "tpl_doc_review",
+  "Doc review and approval",
+  "Tag a note 'review-requested' to send it to its reviewer (a 'Reviewer: name@company.com' line). Approval tags it approved and saves an approved snapshot with who and when; rejection tags it changes-requested and leaves a reminder with the reviewer's comment.",
+  ["tag_note", "create_note", "create_reminder"],
+  [
+    { id: "trigger", type: "trigger", kind: "note.tagged", config: { tag: "review-requested" } },
+    { id: "in_review", type: "action", tool: "tag_note", label: "Mark in review", args: { id: "{{ note.id }}", tags: ["in-review"] } },
+    {
+      id: "review", type: "approval", role: "reviewer", label: "Reviewer approval", timeoutMs: 7 * 86_400_000,
+      assignee: `{{ trigger.payload.reviewer ?? ${lineAfter("note.content", "Reviewer:")} }}`,
+      message: "Review '{{ note.title }}' and approve it, or reject it with a comment.",
+    },
+    { id: "approved", type: "action", tool: "tag_note", label: "Set status: approved", args: { id: "{{ note.id }}", tags: ["approved"] } },
+    {
+      id: "snapshot", type: "action", tool: "create_note", label: "Save approved snapshot",
+      args: {
+        title: "Approved: {{ note.title }}",
+        content: "Approval record for [[{{ note.title }}]]\n\n- Approved by: {{ nodes.review.output.decidedBy }}\n- Decided at: {{ nodes.review.output.decidedAt }}\n- Comment: {{ coalesce(nodes.review.output.comment, 'none') }}\n\n---\n\n{{ note.content }}",
+        folder: "Approvals", tags: ["approval-record"],
+      },
+    },
+    { id: "changes", type: "action", tool: "tag_note", label: "Set status: changes requested", args: { id: "{{ note.id }}", tags: ["changes-requested"] } },
+    {
+      id: "notify", type: "action", tool: "create_reminder", label: "Notify: changes requested",
+      args: {
+        text: "Changes requested on '{{ note.title }}' by {{ nodes.review.output.decidedBy }}: {{ coalesce(nodes.review.output.comment, 'no comment') }}",
+        date: "{{ coalesce(nodes.review.output.decidedAt, note.updatedAt) }}", noteId: "{{ note.id }}",
+      },
+    },
+  ],
+  [["trigger", "ok", "in_review"], ["in_review", "ok", "review"], ["review", "ok", "approved"], ["approved", "ok", "snapshot"], ["review", "error", "changes"], ["changes", "ok", "notify"]],
+);
+
+const decisionLog = build(
+  "tpl_decision_log",
+  "Decision log",
+  "When a note is tagged 'decision', add a dated line linking it to the note tagged 'decision-log' (created on first use). Appending to an existing log asks for approval, because the text comes from note content.",
+  ["search_notes", "update_note", "create_note", "tag_note"],
+  [
+    { id: "trigger", type: "trigger", kind: "note.tagged", config: { tag: "decision" } },
+    { id: "find_log", type: "action", tool: "search_notes", label: "Find the decision log", args: { query: "", tag: "decision-log", limit: 1 } },
+    { id: "has_log", type: "branch", when: "len(nodes.find_log.output) > 0", label: "Log exists?" },
+    { id: "append", type: "action", tool: "update_note", label: "Append to decision log", args: { id: "{{ nodes.find_log.output[0].id }}", appendContent: `\n- {{ ${noteDay} }}: [[{{ note.title }}]]` } },
+    { id: "create_log", type: "action", tool: "create_note", label: "Create decision log", args: { title: "Decision log", content: `# Decision log\n\n- {{ ${noteDay} }}: [[{{ note.title }}]]`, folder: "Decisions", tags: ["decision-log"] } },
+    { id: "mark", type: "action", tool: "tag_note", label: "Tag decision-logged", args: { id: "{{ note.id }}", tags: ["decision-logged"] } },
+  ],
+  [["trigger", "ok", "find_log"], ["find_log", "ok", "has_log"], ["has_log", "true", "append"], ["has_log", "false", "create_log"], ["append", "ok", "mark"], ["create_log", "ok", "mark"]],
+);
+
+/** Characters a..b of the text after "Review by: " (the date is expected as YYYY-MM-DD). */
+const rb = (a: number, b: number) => `slice(split(item.content, 'Review by: ')[1] ?? '', ${a}, ${b})`;
+const reviewBy = rb(0, 10);
+const asOf = "slice(trigger.payload.asOf ?? trigger.payload.scheduledFor ?? '', 0, 10)";
+const owner = lineAfter("item.content", "Owner:");
+const knowledgeVerification = build(
+  "tpl_knowledge_verification",
+  "Knowledge verification",
+  "Every Monday, find notes with an 'Owner:' line whose 'Review by: YYYY-MM-DD' date has passed. For each one, after an editor approves, create a reminder to have the owner verify it.",
+  ["search_notes", "create_reminder"],
+  [
+    { id: "trigger", type: "trigger", kind: "schedule", config: { cron: "0 9 * * 1" } },
+    { id: "find", type: "action", tool: "search_notes", label: "Find notes with a review date", args: { query: "review", limit: 50 } },
+    { id: "each", type: "loop", over: "nodes.find.output", label: "For each note", maxIterations: 50 },
+    {
+      id: "overdue", type: "branch", label: "Owner set and review overdue?",
+      when: `contains(item.content, 'Owner:') && ${rb(9, 10)} != '' && ${rb(4, 5)} == '-' && ${rb(7, 8)} == '-' && ${reviewBy} < ${asOf}`,
+    },
+    {
+      id: "approve", type: "approval", role: "editor", label: "Approve verification reminder", timeoutMs: 3 * 86_400_000,
+      message: `'{{ item.title }}' passed its review-by date ({{ ${reviewBy} }}). Remind its owner,{{ ${owner} }}, to verify it?`,
+    },
+    {
+      id: "remind", type: "action", tool: "create_reminder", label: "Reminder to owner",
+      args: { text: `Verify '{{ item.title }}' (owner:{{ ${owner} }}, review by {{ ${reviewBy} }})`, date: "{{ trigger.payload.asOf ?? trigger.payload.scheduledFor }}", noteId: "{{ item.id }}" },
+    },
+  ],
+  [["trigger", "ok", "find"], ["find", "ok", "each"], ["each", "true", "overdue"], ["overdue", "true", "approve"], ["approve", "ok", "remind"], ["approve", "error", "each"], ["remind", "ok", "each"]],
+);
+
+export const FLOW_TEMPLATES: FlowTemplate[] = [
+  meetingActions, inboxTriage, weeklyDigest, dlpOnPublish, research, researchCritic, supervisedTriage, meetingTasksTemplate(),
+  docReview, decisionLog, knowledgeVerification,
+];
 
 export function cloneTemplateFlow(id: string, newId: string): FlowGraph {
   const t = FLOW_TEMPLATES.find((x) => x.id === id);

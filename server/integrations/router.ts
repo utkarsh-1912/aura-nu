@@ -13,6 +13,7 @@
  *   GET    /connections/:id/activity           -> { activity }
  *   PUT    /connections/:id/calendar-items     { items } -> { ok, count }   (calendar feed)
  *   GET    /events?after=<ms>                  -> { events, cursor }         (incoming webhook events)
+ *   GET    /calendar/upcoming?hours=24         -> UpcomingCalendar           (Google Calendar + Microsoft 365, merged)
  *   POST   /oauth/:connectorId/start           { label?, config?, orgId? } -> { authorizeUrl }
  *
  * Public (mount at /hooks/integrations BEFORE the JSON body parser, so signatures are checked on raw bytes):
@@ -22,7 +23,7 @@
  */
 import express, { Router, type Request, type Response } from "express";
 import { getUserEmail } from "../auth";
-import type { ActionResult, ConnectionInfo, IntegrationsOverview, RevealOnce } from "../../src/features/integrations/types";
+import type { ActionResult, CalendarEvent, CalendarSourceStatus, ConnectionInfo, IntegrationsOverview, RevealOnce, UpcomingCalendar } from "../../src/features/integrations/types";
 import { buildIcs, sanitizeItems } from "./connectors/ics";
 import { SIGNATURE_HEADER, SecretsUnavailableError, createSecretBox, randomToken, redact, safeEqual, secretValues, sha256Hex, verifySignature, type SecretBox } from "./crypto";
 import { HttpError, SsrfError, createHttpClient, type HttpClient, type Resolver } from "./http";
@@ -62,7 +63,14 @@ export interface IntegrationsDeps {
 const ID_RE = /^conn_[A-Za-z0-9_-]{8,40}$/;
 const ORG_ADMIN_ROLES = new Set(["OrgOwner", "OrgAdmin"]);
 const MAX_CONNECTIONS_PER_USER = 50;
-const LIMITS = { action: 30, test: 10, incoming: 60, feed: 60, oauthStart: 20, connect: 20 };
+const LIMITS = { action: 30, test: 10, incoming: 60, feed: 60, oauthStart: 20, connect: 20, calendar: 20 };
+/** Connectors whose list_events feeds GET /calendar/upcoming. */
+export const CALENDAR_CONNECTOR_IDS = ["google_calendar", "microsoft365"] as const;
+/** Upcoming events are cached per connection and window, so the page and the trigger pump share one provider call. */
+const CALENDAR_CACHE_MS = 60_000;
+const MAX_MERGED_EVENTS = 200;
+const eventStartMs = (e: CalendarEvent) => Date.parse(e.allDay ? `${e.start}T00:00:00Z` : e.start);
+const eventEndMs = (e: CalendarEvent) => Date.parse(e.allDay ? `${e.end}T00:00:00Z` : e.end);
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const strMap = (v: unknown, max = 50): Record<string, string> => {
   if (!isObj(v)) return {};
@@ -434,6 +442,71 @@ export function createIntegrationsRouter(deps: IntegrationsDeps = {}) {
       .slice(0, 100);
     const events = rows.map((x) => ({ id: x.id, connectionId: x.value.connectionId, receivedAt: x.value.receivedAt, event: x.value.event, payload: x.value.payload }));
     res.json({ events, cursor: events.length ? events[events.length - 1].receivedAt : after });
+  }));
+
+  const calCache = new Map<string, { at: number; events: CalendarEvent[] }>();
+  r.get("/calendar/upcoming", wrap(async (req, res) => {
+    const email = getUserEmail(req);
+    const hoursRaw = req.query.hours === undefined ? 24 : Number(req.query.hours);
+    if (!Number.isFinite(hoursRaw) || hoursRaw < 1 || hoursRaw > 168) return void res.status(400).json({ error: "invalid_hours", detail: "hours must be between 1 and 168" });
+    const hours = Math.round(hoursRaw);
+    const from = now();
+    const window = { from: new Date(from).toISOString(), to: new Date(from + hours * 3_600_000).toISOString(), hours };
+    const connectors = CALENDAR_CONNECTOR_IDS.map((cid) => {
+      const def = getConnector(cid)!;
+      const missing = missingEnv(def, env, box.available);
+      if (!publicUrlOk && !missing.includes("AURA_PUBLIC_URL")) missing.push("AURA_PUBLIC_URL");
+      return { connectorId: cid, name: def.name, available: !missing.length, missingEnv: missing };
+    });
+    const conns = (await visible(email)).filter((x) => (CALENDAR_CONNECTOR_IDS as readonly string[]).includes(x.value.connectorId));
+    if (!conns.length) {
+      const body: UpcomingCalendar = { status: connectors.some((c) => c.available) ? "not_connected" : "requires_setup", window, events: [], sources: [], connectors };
+      return void res.json(body);
+    }
+    if (calCache.size > 500) for (const [k, v] of calCache) if (from - v.at >= CALENDAR_CACHE_MS) calCache.delete(k);
+
+    const results = await Promise.all(conns.map(async (x): Promise<{ source: CalendarSourceStatus; events: CalendarEvent[] }> => {
+      const d = x.value;
+      const base = { connectionId: x.id, connectorId: d.connectorId, label: d.label, account: d.account };
+      const fail = (code: string, message: string) => ({ source: { ...base, ok: false, code, message, count: 0 }, events: [] });
+      const key = `${x.id}:${hours}`;
+      const hit = calCache.get(key);
+      if (hit && from - hit.at < CALENDAR_CACHE_MS) {
+        const events = hit.events.filter((e) => eventEndMs(e) > from);
+        return { source: { ...base, ok: true, count: events.length }, events };
+      }
+      if (d.status === "needs_reauth") return fail("needs_reauth", `${d.label}: access expired. Connect the calendar again on the Integrations page.`);
+      if (!limiter.hit(`cal:${x.id}`, LIMITS.calendar)) return fail("rate_limited", "Too many calendar requests; try again in a minute.");
+      const def = getConnector(d.connectorId)!;
+      const action = def.actions.find((a) => a.id === "list_events")!;
+      let known: string[] = [];
+      try {
+        const secrets = openSecrets(x.id, d);
+        known = secretValues(secrets);
+        const out = await action.run({ hours }, resolved(x.id, d, secrets), contextFor(x.id, d, def, secrets)) as { events: CalendarEvent[] };
+        const events = Array.isArray(out?.events) ? out.events : [];
+        calCache.set(key, { at: from, events });
+        return { source: { ...base, ok: true, count: events.length }, events };
+      } catch (e) {
+        const f = failure(e, known);
+        if (f.code === "needs_reauth") await store.connections.update(x.id, (cur) => cur && { ...cur, status: "needs_reauth" });
+        await store.log(x.id, d.ownerEmail, { kind: "action", action: "list_events", ok: false, status: f.status, message: f.message });
+        log("integrations: calendar list failed", { connector: d.connectorId, code: f.code });
+        return fail(f.code, f.message);
+      }
+    }));
+
+    // Merge, sort by start, and drop the same meeting seen through two connections (same title and start).
+    const seen = new Set<string>();
+    const events = results.flatMap((x) => x.events)
+      .sort((a, b) => eventStartMs(a) - eventStartMs(b) || a.id.localeCompare(b.id))
+      .filter((e) => { const k = `${e.title.trim().toLowerCase()}|${e.start}`; return seen.has(k) ? false : (seen.add(k), true); })
+      .slice(0, MAX_MERGED_EVENTS);
+    const sources = results.map((x) => x.source);
+    const okCount = sources.filter((x) => x.ok).length;
+    const body: UpcomingCalendar = { status: okCount === sources.length ? "ok" : okCount ? "partial" : "error", window, events, sources, connectors };
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(body);
   }));
 
   r.post("/oauth/:connectorId/start", wrap(async (req, res) => {

@@ -25,9 +25,9 @@ activity log come from the API.
 | Incoming webhook | generated signing secret | trigger: starts workflows | key | yes |
 | Calendar feed (ICS) | generated secret feed URL | reminders as a subscribable calendar | none | yes |
 | Google Drive | OAuth 2.0 + PKCE | export_note (as Google Doc), import_note | key, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `AURA_PUBLIC_URL` | no |
-| Google Calendar | OAuth 2.0 + PKCE | create_event | same as Google Drive | no |
+| Google Calendar | OAuth 2.0 + PKCE | list_events, create_event | same as Google Drive | no |
 | Slack (app) | OAuth 2.0 (bot token) | send_message to any public channel | key, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `AURA_PUBLIC_URL` | no |
-| Microsoft 365 | OAuth 2.0 + PKCE | export_note (OneDrive .md), create_event (Outlook) | key, `MICROSOFT_OAUTH_CLIENT_ID`, `MICROSOFT_OAUTH_CLIENT_SECRET`, `AURA_PUBLIC_URL`, optional `MICROSOFT_OAUTH_TENANT` | no |
+| Microsoft 365 | OAuth 2.0 + PKCE | export_note (OneDrive .md), list_events, create_event (Outlook) | key, `MICROSOFT_OAUTH_CLIENT_ID`, `MICROSOFT_OAUTH_CLIENT_SECRET`, `AURA_PUBLIC_URL`, optional `MICROSOFT_OAUTH_TENANT` | no |
 
 "key" = `INTEGRATIONS_ENCRYPTION_KEY`. Webhook connectors' Test button sends a clearly labelled test message, because posting
 is the only real check a webhook URL allows. API-key connectors are verified against the provider before they are saved
@@ -46,6 +46,10 @@ is the only real check a webhook URL allows. API-key connectors are verified aga
 - **Zapier/Make/n8n** are webhooks: Aura sends to them (signed). To start Aura workflows from them, use the Incoming webhook
   and sign the request (Zapier Code step, Make/n8n crypto HMAC).
 - Rate limits are in memory per process (per instance on Vercel), like the rest of the API.
+- **Calendar reads** use the scopes already requested (`calendar.events` for Google, `Calendars.ReadWrite` for
+  Microsoft), so existing connections need no reconnect. Each list call returns at most 50 events per connection
+  (no pagination); cancelled events and events the user declined are dropped. A 403 answers `insufficient_scope`
+  ("connect again, or enable the calendar API"). Only https links (join link, event link) are passed to the client.
 
 ## Environment
 
@@ -112,7 +116,7 @@ OAuth redirect URI for every provider: `<AURA_PUBLIC_URL>/hooks/integrations/oau
 Authenticated (`/api/integrations`): `GET /`, `POST /connections`, `GET|PATCH|DELETE /connections/:id`,
 `POST /connections/:id/test`, `POST /connections/:id/rotate`, `POST /connections/:id/actions/:action` (`{ args }`,
 optional `Idempotency-Key`), `GET /connections/:id/activity`, `PUT /connections/:id/calendar-items`, `GET /events?after=`,
-`POST /oauth/:connectorId/start`. Public (`/hooks/integrations`): `POST /in/:connectionId`, `GET /ics/:token.ics`,
+`POST /oauth/:connectorId/start`, `GET /calendar/upcoming?hours=24`. Public (`/hooks/integrations`): `POST /in/:connectionId`, `GET /ics/:token.ics`,
 `GET /oauth/callback`. Wire types: `src/features/integrations/types.ts`.
 
 ## Workflow tools
@@ -128,3 +132,31 @@ optional `Idempotency-Key`), `GET /connections/:id/activity`, `PUT /connections/
 
 Every tool takes `connectionId` (from the Integrations page) plus the action's arguments. The **Webhook** trigger starts a flow
 for events on the connection named in its `connectionId` config (empty = any incoming webhook) and optional `event` filter.
+
+## Upcoming calendar events
+
+`GET /api/integrations/calendar/upcoming?hours=24` (1..168) runs `list_events` on every Google Calendar and Microsoft 365
+connection the user can use (own and org), merges the results sorted by start, and drops the same meeting seen through two
+connections (same title and start). Response `UpcomingCalendar` (`src/features/integrations/types.ts`):
+
+| `status` | Meaning |
+|---|---|
+| `ok` | every connection answered |
+| `partial` | some failed; `sources[]` has `{ ok:false, code, message }` per failing connection, the rest are returned |
+| `error` | every connection failed |
+| `not_connected` | a calendar connector is configured on the server but the user has no connection |
+| `requires_setup` | neither connector is configured; `connectors[].missingEnv` lists the variables |
+
+Events carry title, start/end (UTC ISO, or `YYYY-MM-DD` for all-day), attendees (name, email, response, organizer),
+organizer, an https conferencing link (Meet/Teams join URL, or a known meeting host found in the location or
+description), location and the provider link. Tokens are refreshed as for actions. Results are cached in memory for 60 s
+per connection and window (so the Meetings page and the trigger pump share one provider call), and upstream calls are
+limited to 20/min per connection. Failures are written to the connection's activity log; successful polls are not.
+
+The **calendar.event_starting** workflow trigger polls this endpoint (6 hours ahead, every 60 s, only while an enabled flow
+uses the trigger and the app is open) and starts each matching flow once per event occurrence, `minutesBefore` (default 5,
+max 240) before the start. Config: `minutesBefore`, `titleContains`, `connectionId`, `includeAllDay` (`"true"`). A flow
+still fires up to 10 minutes after the start (app opened late); fires are de-duplicated per flow, event id and start time
+in `localStorage` (`aura-flows-calendar-fired-<email>`, 3 days), so a reload never fires twice and a rescheduled event
+fires again. The payload is `{ event, minutesBefore, startsInMinutes }`; as with every non-manual trigger it is treated as
+untrusted input. Code: `src/features/flows/triggers.ts` (engine), `src/features/flows/calendarTriggers.ts` (pump, ledger).

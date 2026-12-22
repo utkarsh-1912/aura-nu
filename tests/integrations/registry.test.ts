@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { CONNECTORS, describeConnector, getConnector, missingEnv } from "../../server/integrations/registry";
 
-const ACTION_IDS = ["send_message", "send_email", "send_event", "create_issue", "add_comment", "list_repos", "list_teams", "create_event", "export_note", "import_note"];
+const ACTION_IDS = ["send_message", "send_email", "send_event", "create_issue", "add_comment", "list_repos", "list_teams", "create_event", "list_events", "export_note", "import_note"];
 
 describe("connector registry", () => {
   it("has unique ids and canonical action ids", () => {

@@ -435,5 +435,5 @@ describe("starter templates run end to end (mock AI, in-memory workspace)", () =
     expect(r.status).toBe("completed");
     expect([...b.ws.notes.values()].some((n) => n.title === "Briefing: sync")).toBe(true);
   });
-  it("every template is covered", () => expect(FLOW_TEMPLATES.map((t) => t.id)).toHaveLength(8));
+  it("every template is covered", () => expect(FLOW_TEMPLATES.map((t) => t.id)).toHaveLength(11));
 });

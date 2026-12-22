@@ -9,6 +9,7 @@ import { toNoteRef, StorageIdempotencyStore, type NoteLike } from "./workspaceAp
 import { installIntegrationRunner } from "../integrations/runner";
 import { matchWebhookFlows, useWebhookTriggers } from "../integrations/webhookTriggers";
 import { createIntegrationsApi } from "../integrations/api";
+import { createCalendarFireLedger, useCalendarTriggers } from "./calendarTriggers";
 
 /**
  * Always the real Aura AI API (every session is a signed-in account). When the API is unavailable
@@ -50,7 +51,10 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
         onWrite: (e) => { if (e.noteId && e.flowId) engine.current?.recordSelfWrite(e.flowId, e.noteId); },
       },
     });
+    const calendarLedger = createCalendarFireLedger(localStorage, userEmail);
     const eng = new TriggerEngine({
+      calendarFired: (k) => calendarLedger.has(k),
+      onCalendarFire: (k, at) => calendarLedger.add(k, at),
       startRun: async (flow, input, meta) => {
         await runtime.start(flow.graph, input, {
           startedBy: meta.catchUp ? "trigger:schedule (caught up)" : `trigger:${meta.trigger}`,
@@ -111,6 +115,14 @@ export function useFlowTriggers<N extends NoteLike>({ userEmail, notes, updateNo
         );
       }
     },
+  });
+
+  // calendar.event_starting: upcoming events from connected calendars, polled only while such a flow is enabled.
+  useCalendarTriggers({
+    api: integrationsApi,
+    enabled,
+    active: () => !rt.library.isKilled() && rt.engine.hasCalendarFlows(),
+    onEvents: (events) => rt.engine.ingestCalendarEvents(events),
   });
 
   return { library: rt.library, runtime: rt.runtime };

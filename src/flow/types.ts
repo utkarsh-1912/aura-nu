@@ -56,7 +56,9 @@ export type TriggerKind =
   | "note.published"
   | "schedule"
   | "webhook"
-  | "folder.changed";
+  | "folder.changed"
+  /** N minutes before a connected calendar event starts. config: minutesBefore (0..240, default 5), titleContains, connectionId, includeAllDay ("true"). */
+  | "calendar.event_starting";
 
 export type AiTask = "summarize" | "extract" | "classify" | "rewrite" | "embed" | "custom";
 export type AgentMode = "act" | "approve_writes" | "propose_only";
@@ -130,6 +132,11 @@ export interface ApprovalNode extends NodeBase {
   role: string;
   timeoutMs: number;
   message?: string;
+  /**
+   * Optional person who must decide (template rendered when the step opens, e.g. "{{ trigger.payload.reviewer }}").
+   * A rendered value that is not an email address leaves the step unassigned (role only).
+   */
+  assignee?: string;
 }
 export interface SubflowNode extends NodeBase {
   type: "subflow";
@@ -255,7 +262,7 @@ export interface StepRecord {
   idempotencyKey: string;
   tainted?: boolean;
   diffs?: Diff[];
-  approval?: { role: string; reason: string; requestedAt: string; expiresAt: string; decidedBy?: string; comment?: string };
+  approval?: { role: string; reason: string; requestedAt: string; expiresAt: string; decidedBy?: string; comment?: string; assignee?: string };
   startedAt: string;
   endedAt?: string;
 }

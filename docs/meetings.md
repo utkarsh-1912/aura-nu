@@ -115,6 +115,41 @@ Metering: each `POST /transcribe` and `POST /note` call counts as one AI action 
 `platform.aiGuard`. The client requests transcription every 4 uploaded chunks while recording, and once on Stop.
 Uploads and reads are free.
 
+## Meetings hub (/meetings)
+
+`src/pages/MeetingsPage.tsx`. Three sections, all from real data:
+
+- **Upcoming (next 24 hours)** from `GET /api/integrations/calendar/upcoming` (see `docs/integrations.md`). Each event
+  shows time, attendees, an "In progress" / "In N min" badge and the join link. **Start notes** creates a meeting note
+  from the event (When, Join, Attendees, then Agenda, Notes, Decisions, Action items), tagged `meeting` and stamped
+  with `meetingEventId`, so a second click opens the same note. **Record** does the same and opens the recorder with the
+  event title; saving the generated note appends it to the event's note under "## Recording". When no calendar is
+  connected (or none is configured on the server, with the missing variables) the section links to Integrations; a
+  connection that fails is shown with its reason next to the events of the others.
+- **Recent recordings** from `GET /api/meetings`: status Recording, Transcribing (N left), N failed, Note ready,
+  Transcribed or No audio. A row opens `MeetingNoteView` in a sheet.
+- **Open action items**: unchecked task lines across meeting notes, dated first, overdue in red. A row opens the note.
+
+Notes are written to the notes backup (`aura-notes-backup-<email>`), into the "Meetings" folder when one exists (else the
+default folder). The workspace loads that backup when it opens and syncs it, as it does for Workflow Studio writes. If a
+workspace tab is open at the same time it may write its own copy of the backup over the new note; reopen the hub note
+from the workspace after reloading it.
+
+### Open action items helper (for the inbox and other features)
+
+```ts
+import { listOpenActionItems, readOpenActionItems, type OpenActionItem } from "../features/meetings";
+listOpenActionItems(notes, { limit: 50 });          // notes you already hold (NoteLike[])
+readOpenActionItems(localStorage, userEmail);       // from the notes backup, outside the workspace
+```
+
+A note is a meeting note when it is tagged `meeting` (what "Save as note" and "Start notes" write) or has
+`meetingEventId`. Items are the unchecked `- [ ]` lines under an "Action items" heading (also "Actions", "Next steps",
+"Tasks", "To-dos"); a meeting note without such a heading contributes all its unchecked task lines. `owner` and `due`
+come from `(Owner: X, Due: YYYY-MM-DD)` (the generated note format), `@name`, or `due YYYY-MM-DD`; timestamp citations
+are removed from `text`. `id` is `<noteId>:<line>`. Sorted by due date (dated first), then newest note. Pure function,
+no network.
+
 ## Verification status
 
 - Tested (vitest, `tests/meetings`): the router with memory collections and with PGlite (real Postgres `aura_docs`);
@@ -126,6 +161,11 @@ Uploads and reads are free.
   gate).
 - UNTESTED-IN-BROWSER: real `getUserMedia`, `getDisplayMedia`, `MediaRecorder` output and codecs, `SpeechRecognition`,
   IndexedDB, and the React components' rendering. Safari records `audio/mp4`, and some STT servers may reject it.
-- Not done: calendar-driven auto start, real diarization for mixed audio, a server-side cleanup job for audio that
+- Meetings hub: helpers (action items, note from event) unit-tested; the page is server-rendered in a test (sections,
+  action items from storage, no emoji). Calendar endpoint and `list_events` are tested against a fake Google/Graph
+  server with the real OAuth callback, token refresh, partial failure and caching. Not tested with real Google or
+  Microsoft accounts, and the page's interactive flows (Start notes, Record, opening notes) are UNTESTED-IN-BROWSER.
+- Not done: auto start of recording from the calendar (the `calendar.event_starting` trigger runs workflows, it does
+  not start the recorder), real diarization for mixed audio, a server-side cleanup job for audio that
   stays untranscribed when no provider is configured (the user can purge it), and resumable uploads larger than one
   chunk.

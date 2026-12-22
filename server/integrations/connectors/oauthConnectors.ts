@@ -3,6 +3,7 @@
  * "Requires setup" with those variable names. Tokens come from ctx.accessToken() (refreshed by the router).
  */
 import { randomUUID } from "node:crypto";
+import type { CalendarAttendee, CalendarEvent } from "../../../src/features/integrations/types";
 import { IntegrationError, field, jsonCall, providerError, str, type ConnectorContext, type ConnectorDef, type ResolvedConnection } from "../types";
 import { toHtml, toMarkdown, toPlainText, truncate } from "./format";
 
@@ -42,6 +43,117 @@ const eventFields = [
 ];
 const exportFields = [field("title", "Title", { maxLength: 300 }), field("content", "Content", { maxLength: 500_000 })];
 const safeFileName = (t: string) => (t.replace(/[\\/:*?"<>|#%\x00-\x1f]+/g, " ").trim().slice(0, 120) || "Untitled");
+
+// ── Calendar reads (upcoming events) ─────────────────────────────────────
+
+/** Most events one list call returns per connection. */
+export const MAX_CALENDAR_EVENTS = 50;
+const MAX_ATTENDEES = 50;
+const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,255}$/;
+/** Known meeting hosts, for links found in a location or description. */
+const CONFERENCE_RE = /https:\/\/(?:[A-Za-z0-9-]+\.)*(?:zoom\.us|zoomgov\.com|meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|webex\.com|whereby\.com|meet\.jit\.si|gotomeet\.me|chime\.aws)\/[^\s"'<>)\]]*/i;
+
+/** Only absolute https URLs (no credentials) reach the client, so a link can never be javascript: or data:. */
+export function safeHttpsUrl(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 2000) return null;
+  try {
+    const u = new URL(v.trim());
+    return u.protocol === "https:" && !u.username && !u.password ? u.toString() : null;
+  } catch { return null; }
+}
+export const conferenceLinkIn = (...texts: unknown[]): string | null => {
+  for (const t of texts) if (typeof t === "string") { const m = CONFERENCE_RE.exec(t.slice(0, 20_000)); if (m) return safeHttpsUrl(m[0]); }
+  return null;
+};
+const clip = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+const emailOf = (v: unknown): string | null => (typeof v === "string" && EMAIL_RE.test(v.trim()) ? v.trim().toLowerCase() : null);
+const isoOf = (v: unknown): string | null => {
+  if (typeof v !== "string" || !v) return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+};
+
+/** List window from action args: `hours` ahead of now (1..168, default 24). Events already running are included. */
+export function calendarWindow(a: Record<string, any>, now: number) {
+  const raw = a.hours === undefined || a.hours === "" ? 24 : Number(a.hours);
+  if (!Number.isFinite(raw) || raw < 1 || raw > 168) throw new IntegrationError("invalid_args", "hours must be between 1 and 168");
+  const hours = Math.round(raw);
+  return { hours, from: new Date(now).toISOString(), to: new Date(now + hours * 3_600_000).toISOString() };
+}
+
+/** GET that maps 403 to a clear scope message (the token works but may not cover calendar reads). */
+async function readCalendar(ctx: ConnectorContext, provider: string, url: string, headers: Record<string, string>) {
+  const res = await ctx.http.request({ url, headers, maxResponseBytes: 2 * 1024 * 1024 });
+  const j = res.json() as any;
+  if (res.status === 403) {
+    throw new IntegrationError("insufficient_scope", `${provider} refused to list events (403). Connect the calendar again to grant read access, or check that the calendar API is enabled.`, 400);
+  }
+  if (res.status < 200 || res.status >= 300) throw providerError(provider, res.status, j?.error?.message ?? j?.error_description);
+  return j;
+}
+
+const googleResponse = (s: unknown): CalendarAttendee["response"] =>
+  s === "accepted" ? "accepted" : s === "declined" ? "declined" : s === "tentative" ? "tentative" : "none";
+const graphResponse = (s: unknown): CalendarAttendee["response"] =>
+  s === "accepted" || s === "organizer" ? "accepted" : s === "declined" ? "declined" : s === "tentativelyAccepted" ? "tentative" : "none";
+
+/** Google Calendar event -> CalendarEvent. Cancelled events and events the user declined are dropped. */
+export function fromGoogleEvent(e: any, conn: { id: string; connectorId: string }): CalendarEvent | null {
+  if (!e || typeof e !== "object" || typeof e.id !== "string" || e.status === "cancelled") return null;
+  const people: any[] = Array.isArray(e.attendees) ? e.attendees : [];
+  if (people.find((p) => p?.self)?.responseStatus === "declined") return null;
+  const allDay = !e.start?.dateTime && typeof e.start?.date === "string";
+  const start = allDay ? (/^\d{4}-\d{2}-\d{2}$/.test(e.start.date) ? e.start.date : null) : isoOf(e.start?.dateTime);
+  if (!start) return null;
+  const end = (allDay ? (/^\d{4}-\d{2}-\d{2}$/.test(e.end?.date ?? "") ? e.end.date : null) : isoOf(e.end?.dateTime)) ?? start;
+  const video = Array.isArray(e.conferenceData?.entryPoints) ? e.conferenceData.entryPoints.find((p: any) => p?.entryPointType === "video")?.uri : undefined;
+  const attendees: CalendarAttendee[] = people.filter((p) => p && !p.resource).slice(0, MAX_ATTENDEES).map((p) => ({
+    name: clip(p.displayName, 200), email: emailOf(p.email), response: googleResponse(p.responseStatus), organizer: !!p.organizer, self: !!p.self,
+  }));
+  return {
+    id: `${conn.id}:${String(e.id).slice(0, 300)}`, providerEventId: String(e.id).slice(0, 300), connectionId: conn.id, connectorId: conn.connectorId,
+    title: clip(e.summary, 300) ?? "(No title)", start, end, allDay, attendees,
+    organizer: e.organizer ? { name: clip(e.organizer.displayName, 200), email: emailOf(e.organizer.email) } : null,
+    conferenceUrl: safeHttpsUrl(e.hangoutLink) ?? safeHttpsUrl(video) ?? conferenceLinkIn(e.location, e.description),
+    location: clip(e.location, 300), htmlLink: safeHttpsUrl(e.htmlLink),
+  };
+}
+
+/** Graph dateTime (requested in UTC, no offset) -> ISO. */
+const graphIso = (v: any): string | null => {
+  const dt = typeof v?.dateTime === "string" ? v.dateTime : "";
+  if (!dt) return null;
+  const zone = typeof v?.timeZone === "string" ? v.timeZone : "UTC";
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/.test(dt);
+  return isoOf(hasOffset || zone !== "UTC" ? dt : `${dt.replace(/\.\d+$/, "")}Z`);
+};
+
+/** Microsoft Graph event -> CalendarEvent. Cancelled events and events the user declined are dropped. */
+export function fromGraphEvent(e: any, conn: { id: string; connectorId: string }): CalendarEvent | null {
+  if (!e || typeof e !== "object" || typeof e.id !== "string" || e.isCancelled) return null;
+  if (e.responseStatus?.response === "declined") return null;
+  const allDay = !!e.isAllDay;
+  const startIso = graphIso(e.start);
+  if (!startIso) return null;
+  const endIso = graphIso(e.end) ?? startIso;
+  const people: any[] = Array.isArray(e.attendees) ? e.attendees : [];
+  const orgEmail = emailOf(e.organizer?.emailAddress?.address);
+  const attendees: CalendarAttendee[] = people.filter((p) => p && p.type !== "resource").slice(0, MAX_ATTENDEES).map((p) => {
+    const email = emailOf(p.emailAddress?.address);
+    return { name: clip(p.emailAddress?.name, 200), email, response: graphResponse(p.status?.response), organizer: !!email && email === orgEmail, self: false };
+  });
+  return {
+    id: `${conn.id}:${String(e.id).slice(0, 300)}`, providerEventId: String(e.id).slice(0, 300), connectionId: conn.id, connectorId: conn.connectorId,
+    title: clip(e.subject, 300) ?? "(No title)",
+    start: allDay ? startIso.slice(0, 10) : startIso, end: allDay ? endIso.slice(0, 10) : endIso, allDay, attendees,
+    organizer: e.organizer?.emailAddress ? { name: clip(e.organizer.emailAddress.name, 200), email: orgEmail } : null,
+    conferenceUrl: safeHttpsUrl(e.onlineMeeting?.joinUrl) ?? safeHttpsUrl(e.onlineMeetingUrl) ?? conferenceLinkIn(e.location?.displayName, e.bodyPreview),
+    location: clip(e.location?.displayName, 300), htmlLink: safeHttpsUrl(e.webLink),
+  };
+}
+
+const listFields = [field("hours", "Hours ahead", { required: false, type: "number", hint: "1 to 168, default 24" })];
+const compact = (xs: (CalendarEvent | null)[]) => xs.filter((x): x is CalendarEvent => !!x);
 
 // ── Google Drive ──────────────────────────────────────────────────────────
 
@@ -107,7 +219,7 @@ export const googleDrive: ConnectorDef = {
 
 export const googleCalendar: ConnectorDef = {
   id: "google_calendar", name: "Google Calendar", category: "calendar", auth: "oauth2",
-  description: "Create calendar events from notes.",
+  description: "See upcoming meetings and create calendar events from notes.",
   envVars: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AURA_PUBLIC_URL"],
   oauth: { provider: "google", clientIdEnv: "GOOGLE_OAUTH_CLIENT_ID", clientSecretEnv: "GOOGLE_OAUTH_CLIENT_SECRET", scopes: ["https://www.googleapis.com/auth/calendar.events"], pkce: true },
   setup: [
@@ -122,6 +234,16 @@ export const googleCalendar: ConnectorDef = {
     return `Calendar reachable: ${r?.summary ?? conn.config.calendarId ?? "primary"}`;
   },
   actions: [{
+    id: "list_events", name: "List upcoming events", description: "Read upcoming events (title, time, attendees, meeting link).", external: false, fields: listFields,
+    run: async (a, conn, ctx) => {
+      const w = calendarWindow(a, ctx.now());
+      const cal = encodeURIComponent(conn.config.calendarId || "primary");
+      const q = new URLSearchParams({ timeMin: w.from, timeMax: w.to, singleEvents: "true", orderBy: "startTime", maxResults: String(MAX_CALENDAR_EVENTS) });
+      const r = await readCalendar(ctx, "Google Calendar", `${ctx.endpoints.googleCalendar}/calendar/v3/calendars/${cal}/events?${q}`, await bearer(ctx));
+      const items: any[] = Array.isArray(r?.items) ? r.items.slice(0, MAX_CALENDAR_EVENTS) : [];
+      return { events: compact(items.map((e) => fromGoogleEvent(e, conn))), window: w };
+    },
+  }, {
     id: "create_event", name: "Create event", description: "Add an event to the calendar.", external: true, fields: eventFields,
     run: async (a, conn, ctx) => {
       const t = eventTimes(a);
@@ -185,7 +307,7 @@ export const slackApp: ConnectorDef = {
 
 export const microsoft365: ConnectorDef = {
   id: "microsoft365", name: "Microsoft 365", category: "docs", auth: "oauth2",
-  description: "Export notes to OneDrive and create Outlook calendar events.",
+  description: "Export notes to OneDrive, see upcoming Outlook meetings and create Outlook events.",
   envVars: ["MICROSOFT_OAUTH_CLIENT_ID", "MICROSOFT_OAUTH_CLIENT_SECRET", "AURA_PUBLIC_URL"],
   oauth: { provider: "microsoft", clientIdEnv: "MICROSOFT_OAUTH_CLIENT_ID", clientSecretEnv: "MICROSOFT_OAUTH_CLIENT_SECRET", scopes: ["offline_access", "User.Read", "Files.ReadWrite", "Calendars.ReadWrite"], pkce: true },
   setup: [
@@ -212,6 +334,19 @@ export const microsoft365: ConnectorDef = {
         const j = res.json();
         if (res.status !== 200 && res.status !== 201) throw providerError("OneDrive", res.status, j?.error?.message);
         return { id: j.id, name: j.name, url: j.webUrl ?? null };
+      },
+    },
+    {
+      id: "list_events", name: "List upcoming Outlook events", description: "Read upcoming events (title, time, attendees, Teams link).", external: false, fields: listFields,
+      run: async (a, conn, ctx) => {
+        const w = calendarWindow(a, ctx.now());
+        const q = new URLSearchParams({
+          startDateTime: w.from, endDateTime: w.to, $top: String(MAX_CALENDAR_EVENTS), $orderby: "start/dateTime",
+          $select: "id,subject,start,end,isAllDay,isCancelled,attendees,organizer,onlineMeeting,onlineMeetingUrl,location,webLink,responseStatus,bodyPreview",
+        });
+        const r = await readCalendar(ctx, "Outlook", `${ctx.endpoints.microsoftGraph}/v1.0/me/calendarView?${q}`, { ...(await bearer(ctx)), prefer: 'outlook.timezone="UTC"' });
+        const items: any[] = Array.isArray(r?.value) ? r.value.slice(0, MAX_CALENDAR_EVENTS) : [];
+        return { events: compact(items.map((e) => fromGraphEvent(e, conn))), window: w };
       },
     },
     {

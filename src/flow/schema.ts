@@ -32,7 +32,7 @@ export const NODE_PORTS: Record<NodeType, PortName[]> = {
 };
 
 const NODE_TYPES = Object.keys(NODE_PORTS) as NodeType[];
-const TRIGGER_KINDS: TriggerKind[] = ["manual", "note.created", "note.updated", "note.tagged", "note.published", "schedule", "webhook", "folder.changed"];
+const TRIGGER_KINDS: TriggerKind[] = ["manual", "note.created", "note.updated", "note.tagged", "note.published", "schedule", "webhook", "folder.changed", "calendar.event_starting"];
 const AI_TASKS = ["summarize", "extract", "classify", "rewrite", "embed", "custom"];
 const AGENT_MODES: AgentMode[] = ["act", "approve_writes", "propose_only"];
 const ID_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -147,6 +147,10 @@ export function validateFlow(input: unknown, opts: { knownTools?: readonly strin
     switch (type) {
       case "trigger":
         if (!TRIGGER_KINDS.includes(raw.kind as TriggerKind)) err(`${p}.kind`, "trigger_kind", `kind must be one of ${TRIGGER_KINDS.join(", ")}`);
+        if (raw.kind === "calendar.event_starting" && isObj(raw.config)) {
+          const mb = (raw.config as Record<string, unknown>).minutesBefore;
+          if (mb !== undefined && mb !== "" && !(/^\d{1,3}$/.test(String(mb)) && Number(mb) <= 240)) err(`${p}.config.minutesBefore`, "range", "minutesBefore must be a whole number of minutes 0..240");
+        }
         break;
       case "action": {
         checkToolRef(`${p}.tool`, raw.tool, true);
@@ -181,6 +185,7 @@ export function validateFlow(input: unknown, opts: { knownTools?: readonly strin
       case "approval":
         if (typeof raw.role !== "string" || !raw.role.trim()) err(`${p}.role`, "required", "approval role is required");
         if (typeof raw.timeoutMs !== "number" || raw.timeoutMs < 1000 || raw.timeoutMs > MAX_TIMEOUT_MS) err(`${p}.timeoutMs`, "range", "timeoutMs must be 1000..2592000000");
+        if (raw.assignee !== undefined) checkTpl(`${p}.assignee`, raw.assignee);
         break;
       case "supervisor": {
         checkTpl(`${p}.goal`, raw.goal);

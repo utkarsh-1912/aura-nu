@@ -11,6 +11,7 @@ export const loadAdminConsolePage = () => import("../../pages/AdminConsolePage")
 export const loadAgentStudioPage = () => import("../../pages/AgentStudioPage");
 export const loadWorkflowStudioPage = () => import("../../pages/WorkflowStudioPage");
 export const loadIntegrationsPage = () => import("../../pages/IntegrationsPage");
+export const loadMeetingsPage = () => import("../../pages/MeetingsPage");
 export const loadDesignSystemPage = () => import("../../pages/DesignSystemPage");
 
 const started = new Map<() => Promise<unknown>, Promise<unknown>>();

@@ -5,7 +5,7 @@ import { TOOL_NAMES, isMcpToolRef } from "../../flow/types";
 import { NODE_META } from "./FlowNodeView";
 import { Button, Field, Input, Select, Textarea, cn } from "../../ui";
 
-const TRIGGERS: TriggerKind[] = ["manual", "note.created", "note.updated", "note.tagged", "note.published", "schedule", "webhook", "folder.changed"];
+const TRIGGERS: TriggerKind[] = ["manual", "note.created", "note.updated", "note.tagged", "note.published", "schedule", "webhook", "folder.changed", "calendar.event_starting"];
 const TASKS: AiTask[] = ["summarize", "extract", "classify", "rewrite", "embed", "custom"];
 const MODES: AgentMode[] = ["act", "approve_writes", "propose_only"];
 
@@ -79,6 +79,13 @@ export default function NodeInspector({ node, issues, allowedTools, mcpTools = [
         <Field label="Kind">
           {(p) => <Select {...p} value={node.kind} onChange={(e) => set({ kind: e.target.value })}>{TRIGGERS.map((t) => <option key={t}>{t}</option>)}</Select>}
         </Field>
+      )}
+      {node.type === "trigger" && node.kind === "calendar.event_starting" && (
+        <JsonField
+          label='Config (minutesBefore, titleContains, connectionId, includeAllDay: "true")'
+          value={node.config ?? { minutesBefore: "5" }}
+          onCommit={(v) => set({ config: Object.fromEntries(Object.entries(v ?? {}).map(([k, x]) => [k, String(x)])) })}
+        />
       )}
       {node.type === "action" && (
         <>

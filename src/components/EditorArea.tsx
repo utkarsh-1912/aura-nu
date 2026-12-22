@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
+import { useComments } from "../features/comments/useComments";
+import type { CommentAnchor } from "../features/comments/model";
 import {
   Bold,
   Italic,
@@ -173,6 +175,21 @@ export default function EditorArea({
   const [imageNotice, setImageNotice] = useState<{ title: string; text: string } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  // One comments fetch shared by the editor highlights and the panel, so highlights show while the panel is closed.
+  const [pendingAnchor, setPendingAnchor] = useState<CommentAnchor | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const commentsData = useComments(currentUserEmail && !note.isTrashed ? note.id : null);
+  const commentAnchors = useMemo(
+    () => commentsData.threads.filter((t) => t.anchor && !t.resolved).map((t) => ({ threadId: t.id, anchor: t.anchor! })),
+    [commentsData.threads],
+  );
+  useEffect(() => { setPendingAnchor(null); setActiveThreadId(null); }, [note.id]);
+  // The plain-text helper lives with the TipTap extension; load it with the panel so TipTap stays out of the first load.
+  const [plainTextOf, setPlainTextOf] = useState<null | ((e: TipTapEditor) => string)>(null);
+  useEffect(() => {
+    if (!commentsOpen || plainTextOf) return;
+    void import("../features/comments/CommentHighlights").then((m) => setPlainTextOf(() => m.editorPlainText));
+  }, [commentsOpen, plainTextOf]);
 
   // Live collaboration (flag `aura-flag-live-collab`, TipTap only, needs src/features/sharing/collab.ts).
   const [collabFlag] = useFlag(FLAG_LIVE_COLLAB);
@@ -2910,6 +2927,14 @@ export default function EditorArea({
                     onRequestLink={() => setLinkOpen(true)}
                     onImageFile={(f) => void embedImageFile(f)}
                     collab={bodyCollab}
+                    comments={currentUserEmail ? {
+                      anchors: commentAnchors,
+                      activeThreadId,
+                      onThreadClick: (id) => { setActiveThreadId(id); setCommentsOpen(true); },
+                      onCommentSelection: commentsData.canComment
+                        ? (anchor) => { setPendingAnchor(anchor); setActiveThreadId(null); setCommentsOpen(true); }
+                        : undefined,
+                    } : undefined}
                   />
                 </div>
               ) : (
@@ -3068,7 +3093,12 @@ export default function EditorArea({
               <CommentsPanel
                 noteRef={note.id}
                 currentUserEmail={currentUserEmail}
-                documentText={note.content}
+                comments={commentsData}
+                documentText={tiptapEditor && !tiptapEditor.isDestroyed && plainTextOf ? plainTextOf(tiptapEditor) : note.content}
+                pendingAnchor={pendingAnchor}
+                onClearPendingAnchor={() => setPendingAnchor(null)}
+                activeThreadId={activeThreadId}
+                onSelectThread={setActiveThreadId}
                 onClose={() => setCommentsOpen(false)}
               />
             </Suspense>

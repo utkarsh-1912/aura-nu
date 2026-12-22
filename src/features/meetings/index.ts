@@ -8,4 +8,8 @@ export { MemoryChunkQueue, IndexedDbChunkQueue, createChunkQueue, chunkKey, type
 export { MeetingUploader, type UploaderStatus, type TranscriptionState } from "./uploader";
 export { PendingCreates } from "./pendingCreates";
 export { meetingTasksTemplate, buildMeetingFlowInput, checklistLine, MEETING_TASKS_TEMPLATE_ID } from "./flowTemplate";
+export {
+  listOpenActionItems, readOpenActionItems, parseTasks, isMeetingNote, meetingNoteFromEvent, findNoteForEvent, MEETING_TAG,
+  type OpenActionItem, type ParsedTask,
+} from "./hub";
 export * from "./types";
