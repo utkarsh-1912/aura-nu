@@ -32,6 +32,7 @@ const WorkflowStudioPage = lazy(loadWorkflowStudioPage);
 const IntegrationsPage = lazy(loadIntegrationsPage);
 const MeetingsPage = lazy(loadMeetingsPage);
 const InboxPage = lazy(() => import("./pages/InboxPage"));
+const GraphPage = lazy(() => import("./pages/GraphPage"));
 const DesignSystemPage = lazy(loadDesignSystemPage);
 
 type MarketingProps = { theme: "light" | "dark"; onSetTheme: (t: "light" | "dark" | "system") => void };
@@ -171,6 +172,7 @@ function AppRoutes() {
         <Route path="/integrations" element={<Guard><IntegrationsPage /></Guard>} />
         <Route path="/meetings" element={<Guard><MeetingsPage userEmail={email} /></Guard>} />
         <Route path="/inbox" element={<Guard><InboxPage userEmail={email} /></Guard>} />
+        <Route path="/graph" element={<Guard><GraphPage /></Guard>} />
         {import.meta.env.DEV && (
           <Route
             path="/design"

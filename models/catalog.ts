@@ -24,12 +24,19 @@ export interface CatalogModel {
   verified: boolean;             // true only if every non-null field was read from the model card/API
   gated?: boolean;
   notes?: string;
+  /** Tag in the Ollama library (ollama.com/library) for this model, e.g. "qwen3:8b"; null when none exists or none was confirmed. */
+  ollamaTag?: string | null;
+  /** Fields that could not be confirmed from the card/API on dateChecked (they are null or best-effort). */
+  unverifiedFields?: string[];
 }
 export interface Catalog { schemaVersion: 1; generatedNote?: string; models: CatalogModel[] }
 
 const PERMISSIVE = new Set(["apache-2.0", "mit", "bsd-2-clause", "bsd-3-clause", "isc", "cc0-1.0", "unlicense"]);
 const NON_COMMERCIAL = /(^|[-_])(nc|non-?commercial|research)([-_]|$)|^qwen-research$|^cc-by-nc/i;
 const KNOWN_FORMATS = new Set(["safetensors", "gguf", "onnx", "pytorch-bin", "ggml"]);
+/** Ollama model reference: name[:tag], optionally namespaced (user/name) or hf.co/org/repo[:quant]. */
+export const OLLAMA_TAG_RE = /^(hf\.co\/[\w.-]+\/[\w.-]+|[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._-]*)?)(:[A-Za-z0-9._-]+)?$/;
+export const CATALOG_FIELDS = ["license", "licenseClass", "commercialUse", "parameters", "formats", "sizeBytes", "sha256", "minRamMb", "gated", "ollamaTag"] as const;
 
 export function classifyLicense(license: string): LicenseClass {
   const l = license.trim().toLowerCase();
@@ -80,6 +87,12 @@ export function validateCatalog(input: unknown): { ok: boolean; errors: string[]
     if (typeof m.dateChecked !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(m.dateChecked)) err("dateChecked must be YYYY-MM-DD");
     if (typeof m.verified !== "boolean") err("verified must be boolean");
     if (m.verified && (m.parameters === null || m.license === "")) err("verified=true requires parameters and license to be confirmed");
+    if (m.ollamaTag !== undefined && m.ollamaTag !== null && (typeof m.ollamaTag !== "string" || !OLLAMA_TAG_RE.test(m.ollamaTag))) err("ollamaTag must be an Ollama model reference (name[:tag]) or null");
+    if (m.unverifiedFields !== undefined) {
+      if (!Array.isArray(m.unverifiedFields) || m.unverifiedFields.some((f) => !(CATALOG_FIELDS as readonly string[]).includes(f))) err(`unverifiedFields must be a subset of ${CATALOG_FIELDS.join(", ")}`);
+      else if (m.verified && m.unverifiedFields.some((f) => f === "license" || f === "parameters" || f === "commercialUse")) err("verified=true cannot list license, parameters or commercialUse as unverified");
+      else if (m.sha256 !== null && m.unverifiedFields.includes("sha256")) err("sha256 is set but listed as unverified");
+    }
     if (m.licenseClass === "custom-terms" && m.commercialUse === "yes") warnings.push(`${at}: custom-terms license marked commercialUse=yes - confirm with legal`);
   });
   return { ok: errors.length === 0, errors, warnings };

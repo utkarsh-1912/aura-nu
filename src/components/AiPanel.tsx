@@ -5,6 +5,9 @@ import {
   CheckSquare, ShieldAlert, History, PanelRightClose, PanelRight, ChevronDown, MessageSquare, Plus, Trash2, Search,
 } from "lucide-react";
 import { AskPanel } from "../features/ask";
+import { useLocalAi } from "../features/models/useLocalAi";
+import type { QuickActionId } from "../ai/localClient";
+import type { AiPolicy } from "../ai/types";
 import { Alert, Button, IconButton, Textarea, Badge, EmptyState, Menu, cn } from "../ui";
 import { SectionLabel, LoadingLines, RunStatusBadge, RunTimeline } from "./ai/parts";
 import { classifyAiFailure, describePolicy, invalidateAiUsage, useAiUsage, formatReset, type AiFailure } from "./ai/usage";
@@ -171,6 +174,9 @@ export default function AiPanel({
   const { state: usage, refresh: refreshUsage } = useAiUsage();
   const usageData = usage.status === "ready" ? usage.data : null;
   const policy = describePolicy(usageData?.aiPolicy);
+  // Local-only policy (or a locked note) keeps quick actions on the user's own runtime; never falls back to the server.
+  const AI_POLICIES: readonly AiPolicy[] = ["cloud-allowed", "self-host-only", "local-only"];
+  const localAi = useLocalAi(AI_POLICIES.find((p) => p === usageData?.aiPolicy));
   const quotaExhausted = !!usageData && usageData.limits.aiActionsPerMonth >= 0 && usageData.usage.actions >= usageData.limits.aiActionsPerMonth;
   const chatEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -609,13 +615,23 @@ export default function AiPanel({
         }
       }
 
-      const response = await apiFetch("/api/ai/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Gemini-API-Key": customKey() },
-        body: JSON.stringify({ action, content: note.content, language: options.language }),
-      });
-      const result = await readAiResult(response);
-      invalidateAiUsage();
+      const route = localAi.route(note.isLocked ? "locked" : "normal");
+      if (route.target === "blocked") {
+        appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text: route.reason, error: true, at: new Date().toISOString() }]);
+        return;
+      }
+      let result: string;
+      if (route.target === "local") {
+        result = (await localAi.runQuickAction(action as QuickActionId, note.content, { language: options.language })).result;
+      } else {
+        const response = await apiFetch("/api/ai/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Gemini-API-Key": customKey() },
+          body: JSON.stringify({ action, content: note.content, language: options.language }),
+        });
+        result = await readAiResult(response);
+        invalidateAiUsage();
+      }
 
       if (action === "tags") {
         try {

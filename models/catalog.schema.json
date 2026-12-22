@@ -28,7 +28,9 @@
           "dateChecked": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
           "verified": { "type": "boolean" },
           "gated": { "type": "boolean" },
-          "notes": { "type": "string" }
+          "notes": { "type": "string" },
+          "ollamaTag": { "type": ["string", "null"], "pattern": "^(hf\\.co\\/[\\w.-]+\\/[\\w.-]+|[a-z0-9][a-z0-9._-]*(\\/[a-z0-9][a-z0-9._-]*)?)(:[A-Za-z0-9._-]+)?$", "description": "Ollama library tag (ollama.com/library); null when none exists" },
+          "unverifiedFields": { "type": "array", "uniqueItems": true, "items": { "enum": ["license", "licenseClass", "commercialUse", "parameters", "formats", "sizeBytes", "sha256", "minRamMb", "gated", "ollamaTag"] }, "description": "Fields not confirmed from the card/API on dateChecked" }
         }
       }
     }

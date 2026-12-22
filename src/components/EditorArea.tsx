@@ -129,6 +129,7 @@ interface EditorAreaProps {
 // "Send to…" (Slack, email, issue trackers) is loaded only when a note toolbar renders.
 const SendToMenu = lazy(() => import("../features/integrations/SendToMenu"));
 const CommentsPanel = lazy(() => import("../features/comments/CommentsPanel"));
+const LocalGraph = lazy(() => import("../features/graph/LocalGraph").then((m) => ({ default: m.LocalGraph })));
 
 export default function EditorArea({
   currentUserEmail,
@@ -3061,6 +3062,16 @@ export default function EditorArea({
 
       {!isFocusMode && extras?.indexes && extras.openNote && !encrypted && (
         <BacklinksPanel note={note} notes={extras.workspaceNotes ?? []} indexes={extras.indexes} onOpenNote={extras.openNote} />
+      )}
+      {!isFocusMode && extras?.openNote && !encrypted && (
+        <Suspense fallback={null}>
+          <LocalGraph
+            noteId={note.id}
+            notes={extras.workspaceNotes ?? []}
+            onOpenNote={extras.openNote}
+            onOpenFullGraph={() => navigate(`/graph?ws=${note.workspaceId}&note=${note.id}`)}
+          />
+        </Suspense>
       )}
 
       {/* Bottom Status Bar */}

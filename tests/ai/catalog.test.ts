@@ -33,7 +33,7 @@ describe("validateCatalog", () => {
   it("rejects invented sha256 on unverified entries and malformed hashes", () => {
     expect(validateCatalog(wrap({ ...base(), verified: false, parameters: null, sha256: "a".repeat(64) })).ok).toBe(false);
     expect(validateCatalog(wrap({ ...base(), sha256: "xyz" })).ok).toBe(false);
-    expect(validateCatalog(wrap({ ...base(), sha256: "a".repeat(64) })).ok).toBe(true);
+    expect(validateCatalog(wrap({ ...base(), sha256: "a".repeat(64), unverifiedFields: [] })).ok).toBe(true);
   });
   it("rejects commercialUse=yes for non-commercial licenses and mismatched classes", () => {
     expect(validateCatalog(wrap({ ...base(), license: "cc-by-nc-4.0", licenseClass: "non-commercial", commercialUse: "yes" })).ok).toBe(false);

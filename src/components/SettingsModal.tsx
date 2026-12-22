@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useMemo, useState } from "react";
 import {
   Layout, Sliders, Keyboard, HardDrive, Sparkles, Sun, Moon, Monitor, Shield, RefreshCw, User, Briefcase, Download, LogOut,
   CodeXml,
+  Cpu,
 } from "lucide-react";
 import type { Settings, Folder } from "../types";
 import { Dialog, Button, Switch, Segmented, Badge, Kbd, Alert, Avatar, Spinner, AuraModePicker, cn } from "../ui";
@@ -16,6 +17,7 @@ import { useAiUsage } from "./ai/usage";
 // The import wizard is only needed when that section is opened.
 const ImportPanel = lazy(() => import("../features/import/ImportPanel"));
 const DeveloperSettingsSection = lazy(() => import("../features/developer/DeveloperSettingsSection"));
+const ModelManagerSection = lazy(() => import("../features/models/ModelManagerSection"));
 
 type SyncState = "idle" | "syncing" | "offline" | "error";
 
@@ -41,13 +43,14 @@ interface SettingsModalProps {
   workspace?: { id: string; name: string; role?: string };
 }
 
-type TabType = "account" | "workspace" | "appearance" | "editor" | "security" | "ai" | "storage" | "shortcuts" | "developer";
+type TabType = "account" | "workspace" | "appearance" | "editor" | "security" | "ai" | "storage" | "shortcuts" | "developer" | "local-models";
 
 const NAV: { group: string; items: { id: TabType; label: string; icon: React.ComponentType<{ size?: number }> }[] }[] = [
   { group: "Account", items: [
     { id: "account", label: "Profile", icon: User },
     { id: "security", label: "Security", icon: Shield },
     { id: "developer", label: "Developer", icon: CodeXml },
+    { id: "local-models", label: "Local models", icon: Cpu },
   ] },
   { group: "Workspace", items: [
     { id: "workspace", label: "Workspace", icon: Briefcase },
@@ -313,6 +316,12 @@ export default function SettingsModal({
                 <Switch label="Rich-text editor (beta)" checked={tiptapOn} onChange={setTiptapOn} />
               </SettingRow>
             </SettingsGroup>
+          )}
+
+          {activeTab === "local-models" && (
+            <Suspense fallback={<div className="flex items-center gap-2 py-6 text-[13px] text-fg-muted"><Spinner size={14} /> Loading</div>}>
+              <ModelManagerSection />
+            </Suspense>
           )}
 
           {activeTab === "developer" && (
