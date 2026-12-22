@@ -1,6 +1,6 @@
 /** Pure import planning: classify chosen files per importer, then map ImportedNote -> Note + folders. */
 import type { Note, Folder } from "../../types";
-import type { ImportedNote } from "../../import/common";
+import type { ImportedAttachment, ImportedNote } from "../../import/common";
 import { makeNote, resolveFolderPath } from "../noteUtils";
 import { isMemExportPaths } from "./mem";
 
@@ -57,6 +57,8 @@ export interface ImportPlan {
   /** folder display path -> number of notes, for the preview */
   folderSummary: { path: string; count: number; isNew: boolean }[];
   warnings: string[];
+  /** Attachments to upload after confirmation, per planned note (importers' `ref` placeholders in note content). */
+  pendingAttachments?: { noteId: string; items: ImportedAttachment[] }[];
 }
 
 export function planImport(
@@ -72,22 +74,33 @@ export function planImport(
   const warnings: string[] = [];
   const notes: Note[] = [];
   let attachments = 0;
+  let uploads = 0;
+  const pendingAttachments: { noteId: string; items: ImportedAttachment[] }[] = [];
   for (const im of imported) {
     const { folderId, created } = resolveFolderPath(im.folderPath, pool, workspaceId, newId);
     for (const f of created) { pool.push(f); newFolders.push(f); }
     const key = im.folderPath.filter(Boolean).join(" / ") || "General (default folder)";
     const prev = summary.get(key);
     summary.set(key, { count: (prev?.count ?? 0) + 1, isNew: (prev?.isNew ?? false) || created.length > 0 });
+    const id = newId();
     notes.push(makeNote({
-      id: newId(), workspaceId, title: im.title, content: im.markdown, folder: folderId,
+      id, workspaceId, title: im.title, content: im.markdown, folder: folderId,
       tags: [...new Set(im.tags)], createdAt: im.createdAt, updatedAt: im.updatedAt ?? im.createdAt,
     }, now));
-    attachments += im.attachments.length;
+    const pending = im.attachments.filter((a) => a.ref);
+    if (pending.length) pendingAttachments.push({ noteId: id, items: pending });
+    uploads += pending.length;
+    attachments += im.attachments.length - pending.length;
     for (const w of im.warnings ?? []) if (warnings.length < 50) warnings.push(`${im.title}: ${w}`);
   }
-  if (attachments > 0) warnings.unshift(`${attachments} attachment${attachments === 1 ? "" : "s"} were listed in the export but are not imported (only note text is).`);
+  if (attachments > 0) {
+    warnings.unshift(uploads > 0
+      ? `${attachments} attachment${attachments === 1 ? "" : "s"} cannot be imported (larger than 4 MB or an unsupported type).`
+      : `${attachments} attachment${attachments === 1 ? "" : "s"} were listed in the export but are not imported (only note text is).`);
+  }
+  if (uploads > 0) warnings.unshift(`${uploads} attachment${uploads === 1 ? "" : "s"} will be uploaded with the notes.`);
   return {
-    notes, newFolders, warnings,
+    notes, newFolders, warnings, ...(pendingAttachments.length ? { pendingAttachments } : {}),
     folderSummary: [...summary].map(([path, v]) => ({ path, ...v })).sort((a, b) => a.path.localeCompare(b.path)),
   };
 }

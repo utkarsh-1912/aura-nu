@@ -48,6 +48,8 @@ export interface NoteBodyEditorProps {
   onRequestLink?: () => void;
   /** An image file was pasted. */
   onImageFile?: (file: File) => void;
+  /** Upload / validation failures when files are pasted or dropped (TipTap uploads them itself). */
+  onAttachmentError?: (message: string) => void;
   collab?: NoteBodyCollab | null;
   /** Inline comment highlights + selection "Comment" action, passed through to AuraEditor. */
   comments?: AuraEditorComments;
@@ -74,7 +76,7 @@ export function runSlashCommand(editor: Editor, id: SlashCommandId, range: { fro
 }
 
 export default function NoteBodyEditor({
-  noteId, value, readOnly, notes, onChange, onOpenLink, onEditorReady, onRequestImage, onRequestLink, onImageFile, collab, comments,
+  noteId, value, readOnly, notes, onChange, onOpenLink, onEditorReady, onRequestImage, onRequestLink, onImageFile, onAttachmentError, collab, comments,
 }: NoteBodyEditorProps) {
   const handle = useRef<AuraEditorHandle>(null);
   const dirty = useRef(false);
@@ -205,6 +207,8 @@ export default function NoteBodyEditor({
           extraExtensions={collab?.extensions}
           collaborating={!!collab}
           comments={comments}
+          noteId={noteId}
+          onAttachmentError={onAttachmentError}
         />
       </Suspense>
       {suggest && options.length > 0 && (

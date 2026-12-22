@@ -37,6 +37,7 @@ import { MemoryEmbeddingCache, PgEmbeddingCache } from "./ask/embeddingCache";
 import { createCommentsRouter, createCommentStore } from "./comments";
 import { createIntegrationsRouter } from "./integrations";
 import { buildSttProviders, createMeetingsRouter } from "./meetings";
+import { createAttachmentStorage, createAttachmentsRouter } from "./attachments";
 
 /**
  * Composition root for the HTTP API. api/index.ts (Vercel function + long-lived Node host) and
@@ -406,6 +407,19 @@ export function createApp(o: AppOptions) {
     grants: platform.grants,
     access: platform.accessChecker,
   }));
+
+  // Attachments: upload (raw body, <= 4 MB, below Vercel's request cap), streamed download for owners and share
+  // grantees, delete. Bytes go to Vercel Blob when BLOB_READ_WRITE_TOKEN is set, otherwise Postgres.
+  const attachments = createAttachmentsRouter({
+    meta: createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg })("attachments"),
+    storage: createAttachmentStorage({ env, pg, dataDir: path.join(o.dataDir, "platform"), production: o.production }),
+    access: platform.accessChecker,
+    grants: platform.grants,
+    limits: { quotaBytes: (Number(env.AURA_ATTACHMENT_QUOTA_MB) || 1024) * 1024 * 1024 },
+    audit: (email, action, resource, meta) => log.info("audit", { audit: action, resource, by: email, ...meta }),
+    log: (msg, error) => log.error(msg, { error }),
+  });
+  app.use("/api/attachments", attachments);
 
   // Ask your workspace: quota gate first, then retrieval + cited answers.
   app.use("/api/ask", platform.aiGuard);

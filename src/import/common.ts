@@ -5,7 +5,48 @@
  */
 import { Unzip, UnzipInflate, UnzipPassThrough } from "fflate";
 
-export interface ImportedAttachment { name: string; mimeType?: string; size: number; path?: string }
+/**
+ * An attachment found in an export. Without `ref` it is metadata only (reported, not imported).
+ * With `ref`, the note's markdown contains `[name](<ref>)` / `![name](<ref>)` and the attachment is uploaded after
+ * planning (src/features/attachments/importUpload.ts), which rewrites the ref to `/api/attachments/<id>`.
+ * Bytes come from `bytes` (archives, .enex) or are read later from `path` (picked folders).
+ */
+export interface ImportedAttachment { name: string; mimeType?: string; size: number; path?: string; bytes?: Uint8Array; ref?: string }
+
+/** Options shared by importers that can carry attachment bytes. Off by default (metadata only). */
+export interface AttachmentImportOptions {
+  /** Emit upload placeholders (and keep bytes) for attachments the note references. */
+  attachments?: boolean;
+  /** Larger files stay metadata only. Default 4 MB (the server's per-file limit). */
+  maxAttachmentBytes?: number;
+}
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+export const IMPORT_REF_PREFIX = "aura-import:";
+export const importRef = (i: number) => `${IMPORT_REF_PREFIX}${i}`;
+/** Matches a Markdown image/link whose target is an import placeholder: [1] "!" or "", [2] text, [3] index. */
+export const IMPORT_REF_LINK_RE = /(!?)\[((?:\\.|[^\]\\\n])*)\]\(aura-import:(\d+)\)/g;
+const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif"]);
+/** Markdown placeholder for an attachment that will be uploaded. */
+export function pendingAttachmentMarkdown(name: string, ref: string, mimeType?: string): string {
+  const text = name.replace(/([\\[\]])/g, "\\$1").replace(/\s+/g, " ").trim() || "attachment";
+  const image = mimeType ? mimeType.startsWith("image/") : IMAGE_EXT.has(extOf(name));
+  return `${image ? "!" : ""}[${text}](${ref})`;
+}
+/** Marker used when an attachment cannot be imported (the pre-attachments behaviour). */
+export const attachmentMarker = (name: string) => `[attachment: ${name.replace(/[[\]]/g, "")}]`;
+
+/** Resolves a relative href against a directory (segments), handling "." and "..". null if it escapes the root. */
+export function resolveRelative(dir: string[], href: string): string | null {
+  let target = href.split(/[?#]/)[0];
+  try { target = decodeURIComponent(target); } catch { /* keep raw */ }
+  const out = target.startsWith("/") ? [] : [...dir];
+  for (const seg of target.replace(/\\/g, "/").split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") { if (!out.length) return null; out.pop(); continue; }
+    out.push(seg);
+  }
+  return out.length ? out.join("/") : null;
+}
 export interface ImportedNote {
   title: string;
   markdown: string;

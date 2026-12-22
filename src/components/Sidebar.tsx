@@ -34,6 +34,8 @@ import {
   PanelLeftOpen,
   Plug,
   Inbox,
+  Download,
+  Printer,
   Mic,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -1163,6 +1165,30 @@ function Sidebar({
           >
             <Edit size={14} className="text-fg-muted" aria-hidden />
             <span>Rename / customize</span>
+          </button>
+          <button
+            role="menuitem"
+            onClick={async () => {
+              const f = folders.find((x) => x.id === contextMenuFolderId);
+              setContextMenuFolderId(null);
+              if (f) await (await import("../features/export")).exportFolderMarkdown(f, notes, folders);
+            }}
+            className={ctxItem}
+          >
+            <Download size={14} className="text-fg-muted" aria-hidden />
+            <span>Export as Markdown (.zip)</span>
+          </button>
+          <button
+            role="menuitem"
+            onClick={async () => {
+              const f = folders.find((x) => x.id === contextMenuFolderId);
+              setContextMenuFolderId(null);
+              if (f) (await import("../features/export")).exportFolderPdf(f, notes, folders);
+            }}
+            className={ctxItem}
+          >
+            <Printer size={14} className="text-fg-muted" aria-hidden />
+            <span>Export as PDF</span>
           </button>
           <div role="separator" className="my-1 h-px bg-line" />
           <button

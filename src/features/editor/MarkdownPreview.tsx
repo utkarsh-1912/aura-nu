@@ -4,7 +4,8 @@
  * `.markdown-body` styles. [[wikilinks]] open the linked note; external links open in a new tab.
  * Lazy-loaded by EditorArea so the Markdown parser is not part of the workspace chunk.
  */
-import React, { useDeferredValue, useMemo } from "react";
+import React, { useDeferredValue, useMemo, useRef } from "react";
+import { useAttachmentHydration } from "../attachments/useAttachmentHydration";
 import { markdownToHtml } from "../../core/markdown";
 
 export interface MarkdownPreviewProps {
@@ -17,6 +18,8 @@ export default function MarkdownPreview({ markdown, onOpenLink, className }: Mar
   const deferred = useDeferredValue(markdown);
   const html = useMemo(() => markdownToHtml(deferred), [deferred]);
   const empty = !deferred.trim();
+  const ref = useRef<HTMLDivElement>(null);
+  useAttachmentHydration(ref, html);
 
   const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const a = (e.target as HTMLElement).closest("a") as HTMLAnchorElement | null;
@@ -39,6 +42,7 @@ export default function MarkdownPreview({ markdown, onOpenLink, className }: Mar
   }
   return (
     <div
+      ref={ref}
       className={className ?? "markdown-body"}
       aria-label="Rendered preview"
       onClick={onClick}

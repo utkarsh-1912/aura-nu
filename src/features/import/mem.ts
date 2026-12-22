@@ -25,14 +25,16 @@
  */
 import { htmlToMarkdown, parseFrontmatter, extractHashtags } from "../../core/markdown";
 import {
-  DEFAULT_LIMITS, ImportError, clampTitle, decodeUtf8, extOf, firstHeading, normalizeNewlines, readZip, stripExt, toIso,
-  type ImportedAttachment, type ImportedNote, type ImportFile, type ImportLimits,
+  DEFAULT_LIMITS, DEFAULT_MAX_ATTACHMENT_BYTES, ImportError, clampTitle, decodeUtf8, extOf, firstHeading, importRef, normalizeNewlines,
+  pendingAttachmentMarkdown, readZip, stripExt, toIso,
+  type AttachmentImportOptions, type ImportedAttachment, type ImportedNote, type ImportFile, type ImportLimits,
 } from "../../import/common";
+import { typeForFile } from "../attachments/mime";
 
 /** ImportedNote with "mem" as an allowed source (the shared union lives outside this folder). */
 export type MemImportedNote = Omit<ImportedNote, "source"> & { source: "mem" };
 
-export interface MemImportOptions {
+export interface MemImportOptions extends AttachmentImportOptions {
   /** Top-level folder every Mem note goes under. Default "Mem". Empty string = no root folder. */
   rootFolder?: string;
   maxNotes?: number;
@@ -186,6 +188,9 @@ interface LinkCtx {
   attachments: ImportedAttachment[];
   attachmentSizes: Map<string, number>;
   unresolved: Set<string>;
+  /** Attachment mode: files by lower-case leaf name (bytes when read from the ZIP, else read later by path). */
+  assets?: Map<string, { path: string; size: number; bytes?: Uint8Array }>;
+  maxAttachmentBytes?: number;
 }
 
 const wikilink = (title: string, text: string) => `[[${title}${text && text !== title ? "|" + text.replace(/[[\]|]/g, "") : ""}]]`;
@@ -209,6 +214,16 @@ export function rewriteMemLinks(md: string, ctx: LinkCtx): string {
     const isAttachment = segs.slice(0, -1).some((s) => s.toLowerCase() === "attachments") || (ext !== "md" && ext !== "markdown" && ext !== "");
     if (isAttachment) {
       const name = segs[segs.length - 1] ?? "file";
+      const asset = ctx.assets?.get(name.toLowerCase());
+      const type = typeForFile(name) ?? undefined;
+      if (asset && type && asset.size > 0 && asset.size <= (ctx.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES)) {
+        let a = ctx.attachments.find((x) => x.path === asset.path && x.ref);
+        if (!a) {
+          a = { name, mimeType: type, size: asset.size, path: asset.path, ...(asset.bytes ? { bytes: asset.bytes } : {}), ref: importRef(ctx.attachments.length) };
+          ctx.attachments.push(a);
+        }
+        return pendingAttachmentMarkdown(name, a.ref!, type);
+      }
       if (!ctx.attachments.some((a) => a.name === name)) {
         ctx.attachments.push({ name, size: ctx.attachmentSizes.get(name.toLowerCase()) ?? 0, path: target });
       }
@@ -267,7 +282,7 @@ interface Draft {
  */
 export function importMemFiles(
   files: ImportFile[],
-  opts: MemImportOptions & { otherPaths?: { path: string; size: number }[] } = {},
+  opts: MemImportOptions & { otherPaths?: { path: string; size: number; bytes?: Uint8Array }[] } = {},
 ): MemImportedNote[] {
   const max = opts.maxNotes ?? DEFAULT_LIMITS.maxNotes;
   const root = opts.rootFolder ?? "Mem";
@@ -276,7 +291,12 @@ export function importMemFiles(
   const notices: string[] = [];
   let manifest = { byKey: new Map<string, Meta>(), byId: new Map<string, string>() };
   const attachmentSizes = new Map<string, number>();
-  for (const o of opts.otherPaths ?? []) attachmentSizes.set((segsOf(o.path).pop() ?? "").toLowerCase(), o.size);
+  const assets = opts.attachments ? new Map<string, { path: string; size: number; bytes?: Uint8Array }>() : undefined;
+  for (const o of opts.otherPaths ?? []) {
+    const leaf = (segsOf(o.path).pop() ?? "").toLowerCase();
+    attachmentSizes.set(leaf, o.size);
+    if (assets && !assets.has(leaf)) assets.set(leaf, o);
+  }
   const collectionFiles: ImportFile[] = [];
   let skippedJson = 0;
 
@@ -353,7 +373,7 @@ export function importMemFiles(
   }
 
   const out: MemImportedNote[] = drafts.map((d) => {
-    const ctx: LinkCtx = { titleByKey, keyById, attachments: [], attachmentSizes, unresolved: new Set() };
+    const ctx: LinkCtx = { titleByKey, keyById, attachments: [], attachmentSizes, unresolved: new Set(), assets, maxAttachmentBytes: opts.maxAttachmentBytes };
     let md = rewriteMemLinks(normalizeChecklists(d.body), ctx);
     md = md.replace(/\\\[attachment: ([^\]\n]*)\\\]/g, "[attachment: $1]").trim();
     const collections = [...new Set([...d.meta.collections, ...(collectionsByKey.get(d.key) ?? []), ...(collectionsByKey.get(d.title.toLowerCase()) ?? [])])]
@@ -380,15 +400,25 @@ export function importMemFiles(
   return out;
 }
 
-/** Import Mem's ZIP download. Only .md/.json entries are inflated; attachment entries are listed by size only. */
+/**
+ * Import Mem's ZIP download. Only .md/.json entries are inflated; attachment entries are listed by size only, unless
+ * `attachments: true`, which also inflates allowed attachment files under the per-file limit.
+ */
 export function importMemZip(data: Uint8Array, opts: MemImportOptions & { limits?: ImportLimits } = {}): MemImportedNote[] {
   const limits = opts.limits ?? DEFAULT_LIMITS;
-  const entries = readZip(data, (p) => ["md", "markdown", "json"].includes(extOf(p)), limits);
+  const text = (p: string) => ["md", "markdown", "json"].includes(extOf(p));
+  let wanted = text;
+  if (opts.attachments) {
+    const max = opts.maxAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
+    const small = new Set(readZip(data, () => false, limits).filter((e) => roleOf(e.path) === "attachment" && e.size <= max && typeForFile(e.path)).map((e) => e.path));
+    wanted = (p) => text(p) || small.has(p);
+  }
+  const entries = readZip(data, wanted, limits);
   const files: ImportFile[] = [];
-  const otherPaths: { path: string; size: number }[] = [];
+  const otherPaths: { path: string; size: number; bytes?: Uint8Array }[] = [];
   for (const e of entries) {
-    if (e.bytes) files.push({ path: e.path, content: decodeUtf8(e.bytes) });
-    else otherPaths.push({ path: e.path, size: e.size });
+    if (e.bytes && text(e.path)) files.push({ path: e.path, content: decodeUtf8(e.bytes) });
+    else otherPaths.push({ path: e.path, size: e.size, ...(e.bytes ? { bytes: e.bytes } : {}) });
   }
   return importMemFiles(files, { ...opts, maxNotes: opts.maxNotes ?? limits.maxNotes, otherPaths });
 }

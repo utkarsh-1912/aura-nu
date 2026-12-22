@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { useComments } from "../features/comments/useComments";
+import { uploadAsMarkdown } from "../features/attachments";
 import type { CommentAnchor } from "../features/comments/model";
 import {
   Bold,
@@ -1166,12 +1167,32 @@ export default function EditorArea({
       setImageNotice({ title: check.reason === "size" ? "Image not added: too large" : "File not added", text: check.message ?? "" });
       return;
     }
+    // Signed in: store the file on the server and reference it (no base64 bloating the note).
+    if (currentUserEmail) {
+      try {
+        const { markdown } = await uploadAsMarkdown(file, { noteId: note?.id });
+        insertMarkdown(`\n${markdown}\n`);
+      } catch (e) {
+        setImageNotice({ title: "Image not added", text: e instanceof Error ? e.message : "The upload failed. Try again." });
+      }
+      return;
+    }
     try {
       const src = await readFileAsDataUrl(file);
       const alt = altFromFileName(file.name);
       insertImage({ src, alt, markdown: imageMarkdown(src, alt) });
     } catch {
       setImageNotice({ title: "Image not added", text: "The file could not be read. Try again." });
+    }
+  };
+  /** Non-image files (PDF, documents, audio...) become attachment links. */
+  const attachFile = async (file: File) => {
+    // uploadAttachment checks size and type locally before sending, and throws a readable message.
+    try {
+      const { markdown } = await uploadAsMarkdown(file, { noteId: note?.id });
+      insertMarkdown(`\n${markdown}\n`);
+    } catch (e) {
+      setImageNotice({ title: "File not attached", text: e instanceof Error ? e.message : "The upload failed. Try again." });
     }
   };
   const hasDraggedFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
@@ -1186,7 +1207,8 @@ export default function EditorArea({
   };
 
   const handleDrop = (e: React.DragEvent) => {
-    if (!hasDraggedFiles(e)) return;
+    // The rich editor's attachment node already took the drop.
+    if (e.defaultPrevented || !hasDraggedFiles(e)) return;
     e.preventDefault();
     setIsDraggingOver(false);
     if (!note || note.isLocked || note.isTrashed || encrypted) return;
@@ -1194,7 +1216,11 @@ export default function EditorArea({
     const file = files.find((f) => f.type.startsWith("image/")) ?? files[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      setImageNotice({ title: "File not attached", text: "Only images can be added to a note for now. There is no file storage for other attachments yet." });
+      if (!currentUserEmail) {
+        setImageNotice({ title: "File not attached", text: "Sign in to attach files: they are stored on the server." });
+        return;
+      }
+      void attachFile(file);
       return;
     }
     void embedImageFile(file);
@@ -2478,10 +2504,20 @@ export default function EditorArea({
                   </div>
                   <div className="flex gap-1 px-2 pb-1.5 justify-between">
                     <button
-                      onClick={() => handleExport("markdown")}
+                      onClick={async () => {
+                        // .md, or a .zip that includes the note's attachments
+                        const r = await (await import("../features/export")).exportNoteMarkdown(note);
+                        if (r.missing.length) setImageNotice({ title: "Exported with gaps", text: `${r.missing.length} attachment(s) could not be included.` });
+                      }}
                       className="px-2 py-1 rounded-md bg-hover hover:bg-active text-[10px] text-center flex-1 font-semibold cursor-pointer"
                     >
                       MD
+                    </button>
+                    <button
+                      onClick={async () => (await import("../features/export")).exportNotePdf(note)}
+                      className="px-2 py-1 rounded-md bg-hover hover:bg-active text-[10px] text-center flex-1 font-semibold cursor-pointer"
+                    >
+                      PDF
                     </button>
                     <button
                       onClick={() => handleExport("html")}
@@ -2925,7 +2961,8 @@ export default function EditorArea({
                     onEditorReady={setTiptapEditor}
                     onRequestImage={() => setIsImageModalOpen(true)}
                     onRequestLink={() => setLinkOpen(true)}
-                    onImageFile={(f) => void embedImageFile(f)}
+                    onImageFile={currentUserEmail ? undefined : (f) => void embedImageFile(f)}
+                    onAttachmentError={(m) => setImageNotice({ title: "File not attached", text: m })}
                     collab={bodyCollab}
                     comments={currentUserEmail ? {
                       anchors: commentAnchors,

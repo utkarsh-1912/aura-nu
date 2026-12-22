@@ -19,6 +19,7 @@
  * - Underline is disabled on purpose: Markdown has no underline, so it would be lost on save.
  * - Content in/out is sanitised by markdownToHtml / htmlToMarkdown.
  */
+import { Attachment } from "./extensions/attachment";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
@@ -51,6 +52,10 @@ export interface WikiSuggestState { query: string; from: number; to: number; coo
 export type SlashState = WikiSuggestState;
 
 export interface AuraEditorProps {
+  /** Note the editor shows; uploaded attachments are linked to it. */
+  noteId?: string;
+  /** Upload / validation failures from the attachment node. */
+  onAttachmentError?: (message: string) => void;
   value: string;
   onChange?: (markdown: string) => void;
   readOnly?: boolean;
@@ -142,6 +147,7 @@ export const AuraEditor = forwardRef<AuraEditorHandle, AuraEditorProps>(function
       StarterKit.configure(collaborating ? { link: false, underline: false, undoRedo: false } : { link: false, underline: false }),
       WikiLink,
       Image.configure({ inline: false, allowBase64: true }),
+      Attachment.configure({ getNoteId: () => cb.current.noteId, onError: (m: string) => cb.current.onAttachmentError?.(m) }),
       Placeholder.configure({ placeholder }),
       TaskList,
       TaskItem.configure({ nested: true }),

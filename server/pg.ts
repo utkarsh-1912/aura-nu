@@ -132,7 +132,7 @@ export async function createTestPostgres(): Promise<SqlClient> {
  * Idempotent schema. Every statement is `IF NOT EXISTS`, so running it on each cold start is safe.
  * Bump SCHEMA_VERSION when adding statements; applied versions are recorded in aura_schema.
  */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS aura_schema (version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`,
   // Generic JSON document collections (grants, SCIM, preferences, flows, agent runs, orgs, members, ...).
@@ -198,6 +198,13 @@ export const SCHEMA: string[] = [
      vector jsonb NOT NULL,
      created_at timestamptz NOT NULL DEFAULT now(),
      PRIMARY KEY (user_email, note_id, provider, model, chunk_index)
+   )`,
+  // v4: attachment bytes when Vercel Blob is not configured (server/attachments/storage.ts PgBlobBackend), 512 KB chunks.
+  `CREATE TABLE IF NOT EXISTS aura_attachment_chunks (
+     id text NOT NULL,
+     seq int NOT NULL,
+     data bytea NOT NULL,
+     PRIMARY KEY (id, seq)
    )`,
 ];
 

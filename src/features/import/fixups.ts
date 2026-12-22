@@ -17,7 +17,7 @@
  */
 import { extractHashtags } from "../../core/markdown";
 import { importEnex } from "../../import";
-import { cleanPath, stripExt, type ImportedNote, type ImportLimits } from "../../import/common";
+import { cleanPath, stripExt, type AttachmentImportOptions, type ImportedNote, type ImportLimits } from "../../import/common";
 
 const GENERIC_ENEX_NAMES = /^(export|exported notes|evernote|notes|my notes|enex|untitled)(\s*\(\d+\))?$/i;
 
@@ -49,8 +49,8 @@ export function notebookFromFileName(path: string): string | undefined {
 }
 
 /** importEnex plus the fixes above. `path` is the .enex file's path (used for the notebook folder). */
-export function importEnexFile(xml: string, path: string, limits?: ImportLimits): ImportedNote[] {
-  const notes = importEnex(preprocessEnex(xml), limits);
+export function importEnexFile(xml: string, path: string, limits?: ImportLimits, opts: AttachmentImportOptions = {}): ImportedNote[] {
+  const notes = importEnex(preprocessEnex(xml), limits, opts);
   const notebook = notebookFromFileName(path);
   return notes.map((n) => ({
     ...n,
