@@ -1,6 +1,6 @@
 import React from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Activity, BarChart3, Building2, CreditCard, Fingerprint, KeyRound, ShieldCheck, Users } from "lucide-react";
+import { Activity, Archive, BarChart3, Building2, CreditCard, Fingerprint, Gavel, KeyRound, ShieldCheck, Users } from "lucide-react";
 import { Alert, Breadcrumbs, PageHeader, Select, cn } from "../ui";
 import { ErrorAlert, OrgGate, OrgTopBar } from "../components/org/OrgShell";
 import { ApiError, useMembers, useOrg, useResolvedOrgId } from "../components/org/orgApi";
@@ -10,6 +10,8 @@ import DepartmentsSection from "../components/admin/DepartmentsSection";
 import AuditSection from "../components/admin/AuditSection";
 import AiPolicySection from "../components/admin/AiPolicySection";
 import ScimSection from "../components/admin/ScimSection";
+import RetentionSection from "../components/admin/RetentionSection";
+import LegalHoldSection from "../components/admin/LegalHoldSection";
 import { SsoSettingsSection } from "../features/sso";
 import { BillingSection, UsageSection } from "../components/admin/UsageBillingSection";
 
@@ -20,7 +22,7 @@ export interface AdminConsolePageProps {
   onNavigateBack: () => void;
 }
 
-type SectionId = "members" | "departments" | "audit" | "ai-policy" | "sso" | "scim" | "usage" | "billing";
+type SectionId = "members" | "departments" | "audit" | "retention" | "legal-hold" | "ai-policy" | "sso" | "scim" | "usage" | "billing";
 
 const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode; group: string }[] = [
   { id: "members", label: "Members", icon: <Users size={15} />, group: "People" },
@@ -29,6 +31,8 @@ const SECTIONS: { id: SectionId; label: string; icon: React.ReactNode; group: st
   { id: "sso", label: "Single sign-on", icon: <Fingerprint size={15} />, group: "Security" },
   { id: "scim", label: "SCIM provisioning", icon: <KeyRound size={15} />, group: "Security" },
   { id: "audit", label: "Audit log", icon: <Activity size={15} />, group: "Security" },
+  { id: "retention", label: "Data retention", icon: <Archive size={15} />, group: "Compliance" },
+  { id: "legal-hold", label: "Legal hold", icon: <Gavel size={15} />, group: "Compliance" },
   { id: "usage", label: "Usage and plan", icon: <BarChart3 size={15} />, group: "Plan" },
   { id: "billing", label: "Billing", icon: <CreditCard size={15} />, group: "Plan" },
 ];
@@ -120,6 +124,8 @@ function AdminConsole({ orgId, userEmail }: { orgId: string; userEmail: string }
             {section === "members" && <MembersSection openInvite={openInvite} />}
             {section === "departments" && <DepartmentsSection />}
             {section === "audit" && <AuditSection />}
+            {section === "retention" && <RetentionSection />}
+            {section === "legal-hold" && <LegalHoldSection />}
             {section === "ai-policy" && <AiPolicySection />}
             {section === "sso" && <SsoSettingsSection orgId={orgId} />}
             {section === "scim" && <ScimSection />}

@@ -1,17 +1,89 @@
 import React, { useMemo, useState } from "react";
-import { Activity, ChevronLeft, ChevronRight, Search } from "lucide-react";
-import { Badge, Button, DataTable, EmptyState, Input, Select, Sheet } from "../../ui";
+import { Activity, ChevronLeft, ChevronRight, Download, Search } from "lucide-react";
+import { Badge, Button, DataTable, Dialog, EmptyState, Field, Input, Segmented, Select, Sheet } from "../../ui";
 import type { BadgeTone, Column } from "../../ui";
 import { ErrorAlert } from "../org/OrgShell";
-import { formatDate, keys, orgApi, useResource, type AuditLog, type Severity } from "../org/orgApi";
+import { describeError, formatDate, keys, orgApi, useResource, type AuditLog, type Severity } from "../org/orgApi";
+import { governanceApi } from "./governanceApi";
 import { DetailRow, SectionHeader, useAdmin } from "./common";
 
 const PAGE_SIZE = 25;
 const SEV_TONE: Record<Severity, BadgeTone> = { info: "neutral", warning: "warning", critical: "danger" };
 const SEV_LABEL: Record<Severity, string> = { info: "Info", warning: "Warning", critical: "Critical" };
 
+/** "YYYY-MM-DD" from a date input -> start of that day (UTC); `end` -> start of the next day, so the range is inclusive. */
+const dayBound = (d: string, end = false) => (d ? new Date(Date.parse(`${d}T00:00:00Z`) + (end ? 86_400_000 : 0)).toISOString() : undefined);
+
+function ExportDialog({ open, onClose, initialSeverity }: { open: boolean; onClose: () => void; initialSeverity: Severity | "" }) {
+  const { orgId, toast } = useAdmin();
+  const [format, setFormat] = useState<"csv" | "json">("csv");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [severity, setSeverity] = useState<Severity | "">(initialSeverity);
+  const [action, setAction] = useState("");
+  const [actor, setActor] = useState("");
+  const [busy, setBusy] = useState(false);
+  const rangeError = from && to && from > to ? "The start date must be on or before the end date." : undefined;
+
+  const run = async () => {
+    setBusy(true);
+    try {
+      await governanceApi.exportAudit(orgId, format, {
+        from: dayBound(from), to: dayBound(to, true), severity: severity || undefined, action: action.trim() || undefined, actor: actor.trim() || undefined,
+      });
+      toast("Audit log exported");
+      onClose();
+    } catch (e) {
+      const d = describeError(e);
+      toast(d.detail || d.title, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="Export audit log"
+      description="Downloads every matching event, oldest first. The export itself is recorded in the audit log."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={busy} disabled={!!rangeError} leadingIcon={<Download size={14} />} onClick={() => void run()}>Export</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Segmented items={[{ id: "csv", label: "CSV" }, { id: "json", label: "JSON" }]} value={format} onChange={(v) => setFormat(v as "csv" | "json")} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="From (UTC)">{(p) => <Input {...p} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />}</Field>
+          <Field label="To (UTC, inclusive)" error={rangeError}>{(p) => <Input {...p} type="date" value={to} onChange={(e) => setTo(e.target.value)} />}</Field>
+        </div>
+        <Field label="Severity">
+          {(p) => (
+            <Select {...p} value={severity} onChange={(e) => setSeverity(e.target.value as Severity | "")} className="w-full">
+              <option value="">All severities</option>
+              <option value="info">Info</option>
+              <option value="warning">Warning</option>
+              <option value="critical">Critical</option>
+            </Select>
+          )}
+        </Field>
+        <Field label="Action (optional)" hint='Exact action, or a prefix ending in * such as "legal_hold.*".'>
+          {(p) => <Input {...p} value={action} onChange={(e) => setAction(e.target.value)} placeholder="member.invited" />}
+        </Field>
+        <Field label="Actor email (optional)">
+          {(p) => <Input {...p} type="email" value={actor} onChange={(e) => setActor(e.target.value)} placeholder="name@company.com" />}
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
 export default function AuditSection() {
-  const { orgId } = useAdmin();
+  const { orgId, canManage } = useAdmin();
+  const [exportOpen, setExportOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [severity, setSeverity] = useState<Severity | "">("");
   const [query, setQuery] = useState("");
@@ -38,7 +110,12 @@ export default function AuditSection() {
 
   return (
     <div className="space-y-4">
-      <SectionHeader title="Audit log" description="Administrative and security events for this organisation, newest first." />
+      <SectionHeader
+        title="Audit log"
+        description="Administrative and security events for this organisation, newest first."
+        action={canManage ? <Button size="sm" variant="secondary" leadingIcon={<Download size={14} />} onClick={() => setExportOpen(true)}>Export audit log</Button> : undefined}
+      />
+      {exportOpen && <ExportDialog open onClose={() => setExportOpen(false)} initialSeverity={severity} />}
 
       <div className="flex flex-col gap-2 sm:flex-row">
         <div className="relative flex-1">

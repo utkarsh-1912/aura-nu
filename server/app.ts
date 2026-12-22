@@ -23,6 +23,7 @@ import { getTierPermissions } from "../src/lib/tierPermissions";
 import type { DbHandle } from "./db";
 import { DuplicateMemberError, orgStoreFor, type Org, type OrgStore, type Severity } from "./orgStore";
 import { createBillingRouter } from "./billing";
+import { createGovernance } from "./governance";
 import { TokenService, bypassFirebaseAuth, createTokenAdminRouter, type TokenRecord } from "./publicApi/tokens";
 import { createPublicApiRouter } from "./publicApi/router";
 import { createMcpRouter } from "./mcp/router";
@@ -130,6 +131,29 @@ export function createApp(o: AppOptions) {
   });
   // Public, raw body (Stripe signs the exact bytes), outside /api auth.
   app.use("/hooks/billing", (_req, _res, next) => void db.ready().then(() => next(), next), billing.webhookRouter);
+
+  // Governance: retention, legal hold, audit export, seat limits. v2Store is declared later, so notes forward lazily.
+  const governance = createGovernance({
+    collection: createCollectionFactory({ dataDir: path.join(o.dataDir, "platform"), pg }),
+    sql: pg,
+    notes: {
+      changes: (...a) => v2Store.changes(...a),
+      put: (...a) => v2Store.put(...a),
+      remove: (...a) => v2Store.remove(...a),
+    },
+    orgsOf: async (email) => (db.active() ? (await orgs().membershipsOf(email)).map((m) => m.orgId) : []),
+    memberEmails: async (orgId) => (await orgs().membersOf(orgId)).map((m) => m.email),
+    orgTier: async (orgId) => {
+      const x = await orgs().getOrg(orgId);
+      return x ? (x.tier === "team" || x.tier === "enterprise" ? x.tier : "personal") : null;
+    },
+    entitlement: (orgId) => billing.entitlementFor(orgId),
+    appendAudit: (e) => orgs().appendAudit(e),
+    env,
+    log: (msg, meta) => log.warn(msg, meta),
+  });
+  // Daily retention run (Vercel Cron); the router checks CRON_SECRET.
+  app.use("/hooks/cron", (_req, _res, next) => void db.ready().then(() => next(), next), governance.cronRouter);
   mountBodyParsers(app);
   mountRateLimits(app, { serverless: o.serverless, log, ...o.rateLimit });
 
@@ -290,7 +314,7 @@ export function createApp(o: AppOptions) {
     orgs().membersOf(req.params.orgId).then((members) => res.json({ members }), fail(res, "Failed to fetch members"));
   });
 
-  app.post("/api/org/:orgId/invite", orgDb, asAdmin, async (req, res) => {
+  app.post("/api/org/:orgId/invite", orgDb, asAdmin, governance.seatGuard, async (req, res) => {
     const { orgId } = req.params;
     const { emails, role } = req.body ?? {};
     if (!Array.isArray(emails) || emails.length === 0 || emails.length > 100 || !emails.every((e: unknown) => typeof e === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))) {
@@ -378,6 +402,7 @@ export function createApp(o: AppOptions) {
     }
   });
   app.use("/api/org/:orgId/billing", orgDb, asBilling, billing.router);
+  app.use("/api/org/:orgId/governance", orgDb, asAdmin, governance.adminRouter);
 
   // ── Per-note sync API (v2): Postgres when connected, otherwise (dev) atomic per-user files ──
   const fileNoteStore = o.production ? null : new FileNoteStore(o.dataDir);
@@ -397,7 +422,7 @@ export function createApp(o: AppOptions) {
     remove: (...a) => timed("store", () => pick().remove(...a)),
   };
   // withOwnerRegistration records a note's owner on first PUT (the root of share/collab authorisation).
-  app.use("/api/v2", createSyncRouter(platform.withOwnerRegistration(v2Store)));
+  app.use("/api/v2", createSyncRouter(platform.withOwnerRegistration(governance.guardNotes(v2Store))));
   // Grantee access to shared notes: GET /api/v2/shares/note/:key/content, POST /api/v2/shares/with-me/leave.
   app.use("/api/v2/shares", createSharedNoteRouter({ grants: platform.grants, access: platform.accessChecker, notes: v2Store }));
 
@@ -416,6 +441,8 @@ export function createApp(o: AppOptions) {
     access: platform.accessChecker,
     grants: platform.grants,
     limits: { quotaBytes: (Number(env.AURA_ATTACHMENT_QUOTA_MB) || 1024) * 1024 * 1024 },
+    // Legal hold blocks permanent deletes of a held user's files.
+    canDelete: async (doc) => ((await governance.isOnHold(doc.ownerEmail)) ? "LEGAL_HOLD: this account is under legal hold" : true),
     audit: (email, action, resource, meta) => log.info("audit", { audit: action, resource, by: email, ...meta }),
     log: (msg, error) => log.error(msg, { error }),
   });

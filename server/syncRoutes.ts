@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getUserEmail } from "./auth";
 import { NoteStore } from "./noteStore";
 import { isValidNoteId, validateNoteInput } from "../src/core/sync";
+import { LegalHoldError, legalHoldBody } from "./governance/legalHold";
 
 /** null = "create", number = expected rev, undefined = malformed. */
 const parseRev = (v: unknown): number | null | undefined => {
@@ -14,7 +15,7 @@ const parseRev = (v: unknown): number | null | undefined => {
  * Per-note sync API (v2). Mounted behind the global auth middleware.
  *   GET    /notes/changes?since=<seq>&limit=<n>   change feed incl. tombstones
  *   PUT    /notes/:id        { baseRev: number|null, note }   409 + current on conflict
- *   DELETE /notes/:id?baseRev=<n>                  writes a tombstone, 409 on conflict
+ *   DELETE /notes/:id?baseRev=<n>                  writes a tombstone, 409 on conflict; 409 LEGAL_HOLD under legal hold
  */
 export function createSyncRouter(store: NoteStore): Router {
   const r = Router();
@@ -59,6 +60,8 @@ export function createSyncRouter(store: NoteStore): Router {
       if (result.status === "conflict") return res.status(409).json({ error: "conflict", current: result.current });
       res.json({ note: result.note });
     } catch (err) {
+      // Legal hold: 409 with the untouched note as `current`, so the client adopts it (the note stays in the trash).
+      if (err instanceof LegalHoldError) return res.status(409).json(legalHoldBody(err.current));
       console.error("sync delete failed:", err);
       res.status(500).json({ error: "Failed to delete note" });
     }
