@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { ArrowLeft, Building2 } from "lucide-react";
-import { Alert, Button, EmptyState, Field, IconButton, Input, LogoMark, Panel, Skeleton, cn } from "../../ui";
+import { Alert, Button, Field, IconButton, Input, LogoMark, Panel, Skeleton, cn } from "../../ui";
 import { describeError, invalidate, isOrgStoreUnavailable, keys, orgApi, useOrg, type OrgResolution } from "./orgApi";
 
 /** The app's primary workspace route (same default App.tsx uses after sign-in). */
@@ -158,17 +158,5 @@ export function OrgGate({ resolution, children }: { resolution: OrgResolution; c
         )}
       </main>
     </div>
-  );
-}
-
-export function NotMemberState({ orgId }: { orgId: string }) {
-  const navigate = useNavigate();
-  return (
-    <EmptyState
-      icon={<Building2 size={18} />}
-      title="Organisation unavailable"
-      description={`You are not a member of ${orgId}, or it no longer exists.`}
-      action={<Button onClick={() => navigate("/org/new")}>Go to my organisation</Button>}
-    />
   );
 }

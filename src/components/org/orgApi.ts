@@ -165,8 +165,6 @@ function load<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
 export function invalidate(prefix: string) {
   for (const k of [...cache.keys()]) if (k.startsWith(prefix)) { cache.delete(k); notify(k); }
 }
-/** Test hook. */
-export function _clearOrgCache() { cache.clear(); }
 
 export interface Resource<T> {
   data: T | undefined;

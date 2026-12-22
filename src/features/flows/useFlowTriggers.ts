@@ -14,8 +14,6 @@ import { toNoteRef, StorageIdempotencyStore, type NoteLike } from "./workspaceAp
 export function lazyAiClient(): AiClient {
   return createRealAiClient({ fetchFn: apiFetch });
 }
-/** Kept for callers; AI is always live now. */
-export const isLiveAi = () => true;
 
 interface Options<N extends NoteLike> {
   userEmail: string;

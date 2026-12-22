@@ -52,38 +52,8 @@ export function getTierPermissions(tier: UserTier): TierPermissions {
   return TIER_PERMISSIONS[tier];
 }
 
-export function hasPermission<K extends keyof TierPermissions>(
-  tier: UserTier,
-  permission: K
-): boolean {
-  const perms = TIER_PERMISSIONS[tier];
-  const val = perms[permission];
-  if (typeof val === "boolean") return val;
-  if (typeof val === "number") return val !== 0;
-  return false;
-}
-
 export const TIER_LABELS: Record<UserTier, string> = {
   personal: "Personal",
   team: "Team",
   enterprise: "Enterprise",
-};
-
-/** Token-based tier styling (no raw palette colors). Prefer `<Badge tone={TIER_BADGE_TONE[tier]}>`. */
-export const TIER_BADGE_TONE: Record<UserTier, "neutral" | "accent" | "success"> = {
-  personal: "neutral",
-  team: "accent",
-  enterprise: "accent",
-};
-
-export const TIER_COLORS: Record<UserTier, { bg: string; text: string; border: string; dot: string }> = {
-  personal: { bg: "bg-hover", text: "text-fg-muted", border: "border-line", dot: "bg-fg-subtle" },
-  team: { bg: "bg-accent-soft", text: "text-accent", border: "border-line", dot: "bg-accent" },
-  enterprise: { bg: "bg-accent-soft", text: "text-accent", border: "border-line-strong", dot: "bg-accent" },
-};
-
-export const TIER_PRICES = {
-  personal: { monthly: 0, annual: 0 },
-  team: { monthly: 12, annual: 9 },
-  enterprise: { monthly: 49, annual: 39 },
 };

@@ -58,16 +58,6 @@ export interface Settings {
   showLineNumbers: boolean;
 }
 
-export interface WorkspaceAnalytics {
-  totalNotes: number;
-  pinnedCount: number;
-  sharedCount: number;
-  favoriteCount: number;
-  totalWords: number;
-  folderDistribution: { name: string; value: number }[];
-  tagCloud: { name: string; count: number }[];
-}
-
 export type WorkspaceType = "Personal" | "Team" | "Organization" | "Client" | "Project" | "Department";
 
 export type WorkspaceRole = "Owner" | "Admin" | "Manager" | "Editor" | "Contributor" | "Commenter" | "Viewer" | "Guest";
@@ -243,32 +233,6 @@ export interface OrgMember {
   lastActiveAt?: string;
   departmentIds: string[];
   isOwner: boolean;
-}
-
-export interface OrgAuditLog {
-  id: string;
-  orgId: string;
-  userId: string;
-  userEmail: string;
-  action: string;
-  resource: string;
-  resourceId?: string;
-  ipAddress: string;
-  userAgent?: string;
-  timestamp: string;
-  severity: "info" | "warning" | "critical";
-  metadata?: Record<string, unknown>;
-}
-
-export interface OrgInvitation {
-  id: string;
-  orgId: string;
-  email: string;
-  orgRole: OrgRole;
-  invitedBy: string;
-  status: "pending" | "accepted" | "expired" | "revoked";
-  sentAt: string;
-  expiresAt: string;
 }
 
 // ── Aura v3.0 Enterprise Agentic Platform Types ─────────────────────────────

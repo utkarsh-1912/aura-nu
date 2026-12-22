@@ -26,7 +26,7 @@ app.use("/api/ai", createAiRouter({ router: new AiRouter({ providers }), resolve
 3. Policy storage: `resolvePolicy` must read a server-side per-workspace setting. Clients cannot choose policy; they may only send `sensitivity:"locked"` to restrict to local providers (server cannot see E2E content anyway; local providers are not reachable from the server, so locked requests via the API will return 403 by design - locked notes must be processed on-device).
 4. Metering: implement `AiMeter` (check/record); recommended backing store Mongo/Redis. Not implemented.
 5. Frontend: replace the canned fallback summaries with the typed errors (`AI_UNAVAILABLE`, `POLICY_BLOCKED`, `TIMEOUT`, `BAD_OUTPUT`) - show "model unavailable".
-6. Desktop: llama.cpp `llama-server` sidecar => `OpenAiCompatibleProvider({locality:"local", baseUrl:"http://127.0.0.1:<port>/v1"})`. `LocalEmbeddedProvider` is only for non-HTTP engines (transformers.js) and needs a `LocalEngine` implementation.
+6. Desktop: llama.cpp `llama-server` sidecar => `OpenAiCompatibleProvider({locality:"local", baseUrl:"http://127.0.0.1:<port>/v1"})`. A non-HTTP engine (transformers.js) would need a new `AiProvider` adapter (the unused `LocalEmbeddedProvider` stub was removed in the 2026-12 cleanup).
 7. Agent runtime (other phase) should wrap retrieved/note text with `wrapUntrusted` and require approval for tool calls derived from it.
 
 ## Model research

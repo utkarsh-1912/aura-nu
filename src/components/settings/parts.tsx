@@ -29,11 +29,6 @@ export function SettingRow({ title, hint, children }: { title: string; hint?: st
   );
 }
 
-export function InfoBanner({ tone = "info", children }: { tone?: "info" | "warning" | "danger"; children: React.ReactNode }) {
-  const t = { info: "bg-accent-soft text-fg border-line", warning: "bg-warning-soft text-fg border-line", danger: "bg-danger-soft text-fg border-line" }[tone];
-  return <div className={cn("rounded-lg border px-3 py-2.5 text-[12px] leading-relaxed", t)}>{children}</div>;
-}
-
 export function DataTable({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line">

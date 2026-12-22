@@ -1,5 +1,5 @@
 import React from "react";
-import { Panel, Skeleton, cn } from "../../ui";
+import { Panel, cn } from "../../ui";
 
 /** Titled card used across the dashboard. */
 export function Card({
@@ -28,47 +28,6 @@ export function Card({
       </div>
       <div className={cn("p-4", bodyClassName)}>{children}</div>
     </Panel>
-  );
-}
-
-export function StatTile({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
-  return (
-    <Panel className="px-4 py-3">
-      <p className="text-[20px] font-semibold leading-tight text-fg tabular-nums">{value}</p>
-      <p className="mt-0.5 text-[12px] text-fg-muted">{label}</p>
-      {hint && <p className="text-[11px] text-fg-subtle">{hint}</p>}
-    </Panel>
-  );
-}
-
-export function StatTileSkeleton() {
-  return (
-    <Panel className="space-y-2 px-4 py-3">
-      <Skeleton className="h-5 w-12" />
-      <Skeleton className="h-3 w-20" />
-    </Panel>
-  );
-}
-
-/** Horizontal bar: accent fill on neutral track. */
-export function BarRow({ label, count, percent, muted }: { label: string; count: number; percent: number; muted?: boolean }) {
-  return (
-    <li className="space-y-1">
-      <div className="flex items-center justify-between gap-2 text-[12px]">
-        <span className="truncate text-fg">{label}</span>
-        <span className="shrink-0 tabular-nums text-fg-muted">{count}</span>
-      </div>
-      <div
-        role="progressbar"
-        aria-label={`${label}: ${percent}%`}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
-        className="h-1.5 overflow-hidden rounded-full bg-hover"
-      >
-        <div className={cn("h-full rounded-full", muted ? "bg-fg-subtle" : "bg-accent")} style={{ width: `${Math.max(percent, 2)}%` }} />
-      </div>
-    </li>
   );
 }
 

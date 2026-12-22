@@ -13,7 +13,7 @@ What's synced: the onboarding record, Aura mode, light/dark theme, `aura-flag-*`
    ```
    Storage: Mongo `aura_preferences` (`_id` = lower-cased email, no extra index needed), or `AURA_DATA_DIR/platform/preferences` in dev. The default 100 KB body limit is fine, because the router enforces 64 KB itself.
    Optional: add `["get","/api/me/preferences"]` and `["put","/api/me/preferences",{theme:"dark"}]` to `tests/server/unauthenticated.test.ts` once the route is mounted in the harness.
-2. **Don't call `usePreferencesSync()` in App.tsx.** AuthProvider already starts the sync for verified users. The hook is exported and ref-counted, so an extra call is harmless.
+2. **Preferences sync needs no call site.** AuthProvider starts the (ref-counted) sync for verified users. The unused `usePreferencesSync()` hook was removed in the 2026-12 cleanup.
 3. **src/App.tsx theme** (recommended). `useThemeController` reads `localStorage.theme` only once, at mount. A synced theme toggles `.dark` directly, but App's state stays stale until reload.
    - Add a listener: `window.addEventListener(THEME_EVENT, e => setThemeState(e.detail))`, with `THEME_EVENT` from `src/ui/theme`.
    - Optionally route `setTheme` through `setThemePreference(t)`.

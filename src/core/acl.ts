@@ -73,10 +73,6 @@ export function roleCan(role: ShareRole | null, cap: Capability): boolean {
   return !!role && CAPS[role].includes(cap);
 }
 
-/** ShareRole -> WorkspaceRole (src/types.ts); the names are a subset, so identity. */
-export function toWorkspaceRole(r: ShareRole): WorkspaceRole {
-  return r;
-}
 /** WorkspaceRole -> ShareRole. Unknown values map to null (no access). */
 export function fromWorkspaceRole(r: WorkspaceRole | string): ShareRole | null {
   switch (r) {
