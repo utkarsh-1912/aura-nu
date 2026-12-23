@@ -43,6 +43,8 @@ export function useComments(noteRef: string | null, opts: { initialFilter?: Thre
   const [meta, setMeta] = useState<Omit<api.ThreadsResponse, "threads" | "nextCursor" | "noteKey"> | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const notFoundRetries = useRef(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const gen = useRef(0);
   const seenAtLoad = useRef<{ ref: string; at: number | null } | null>(null);
@@ -68,23 +70,38 @@ export function useComments(noteRef: string | null, opts: { initialFilter?: Thre
       setStatus("ready");
     } catch (e) {
       if (g !== gen.current) return;
-      setError(e instanceof api.CommentsApiError && e.status === 404 ? "Comments are available once this note has synced and you have access to it." : (e as Error).message || "Could not load comments");
+      const notSynced = e instanceof api.CommentsApiError && e.status === 404;
+      // A brand-new note reaches the server on its first sync a few seconds later: retry quietly before giving up.
+      if (notSynced && notFoundRetries.current < 3) {
+        const delay = 3000 * 2 ** notFoundRetries.current++;
+        retryTimer.current = setTimeout(() => { if (g === gen.current) void reloadRef.current(); }, delay);
+        return;
+      }
+      setError(notSynced ? "Comments are available once this note has synced and you have access to it." : (e as Error).message || "Could not load comments");
       setStatus("error");
     }
   }, [noteRef, filter]);
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  useEffect(() => {
+    notFoundRetries.current = 0;
+    return () => { if (retryTimer.current) clearTimeout(retryTimer.current); };
+  }, [noteRef]);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
+  // People (for @mentions) only once the note is known to the server, so a not-yet-synced note makes no failing call.
+  const ready = status === "ready";
   useEffect(() => {
-    if (!noteRef) return;
+    if (!noteRef || !ready) return;
     let live = true;
     api.listPeople(noteRef).then((r) => live && setPeople(r.people)).catch(() => live && setPeople([]));
     return () => {
       live = false;
     };
-  }, [noteRef]);
+  }, [noteRef, ready]);
 
   useEffect(() => {
     if (!noteRef || !opts.pollMs) return;

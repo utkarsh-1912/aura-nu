@@ -788,6 +788,7 @@ export default function WorkspacePage({
   const integrationsApi = useMemo(() => createIntegrationsApi(apiFetch), []);
   useCalendarFeedSync({ api: integrationsApi, userEmail, reminders, enabled: !!userEmail && notesHydratedFor === userEmail });
 
+  const [foldersFetchedFor, setFoldersFetchedFor] = useState<string | null>(null);
   const fetchFoldersFromServer = async () => {
     try {
       const response = await apiFetch("/api/folders", {
@@ -808,13 +809,15 @@ export default function WorkspacePage({
             return serverFolders;
           }
 
+          // A folder missing on the server is kept when it was never synced, when it is the default folder, or when a
+          // note still points at it. Without this, a reply that races an earlier save (two loads in a row) drops
+          // folders the user just made and leaves notes pointing at nothing.
+          const usedFolderIds = new Set(notesForFlushRef.current.map((n) => n.folder));
           const localOnlyOrNewer: Folder[] = [];
           currentLocalFolders.forEach((lFolder) => {
             const sFolder = serverFolders.find((f: Folder) => f.id === lFolder.id);
-            if (!sFolder) {
-              if (lastSync === 0) {
-                localOnlyOrNewer.push(lFolder);
-              }
+            if (!sFolder && (lastSync === 0 || lFolder.id === DEFAULT_FOLDER_ID || usedFolderIds.has(lFolder.id))) {
+              localOnlyOrNewer.push(lFolder);
             }
           });
 
@@ -835,6 +838,8 @@ export default function WorkspacePage({
       }
     } catch (err) {
       console.warn("Express server folders fallback:", err);
+    } finally {
+      setFoldersFetchedFor(userEmail);
     }
   };
 
@@ -858,6 +863,16 @@ export default function WorkspacePage({
     localStorage.setItem(`aura-folders-backup-${userEmail}`, JSON.stringify(newFolders));
     syncFoldersToServer(newFolders);
   };
+
+  // Notes default to the General folder; if it is missing (e.g. lost by an older client), recreate it once folders have
+  // loaded from the server, so notes never show a raw folder id.
+  useEffect(() => {
+    if (foldersFetchedFor !== userEmail || notesHydratedFor !== userEmail) return;
+    if (folders.some((f) => f.id === DEFAULT_FOLDER_ID)) return;
+    if (!notes.some((n) => n.folder === DEFAULT_FOLDER_ID && !n.isTrashed)) return;
+    const owner = notes.find((n) => n.folder === DEFAULT_FOLDER_ID)?.workspaceId || activeWorkspaceId;
+    handleUpdateFoldersAndSync([...folders, createDefaultFolder(owner)]);
+  }, [foldersFetchedFor, notesHydratedFor, folders, notes, userEmail, activeWorkspaceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleNewFolder = (name: string, parentId?: string, color?: string, icon?: string): string => {
     const newId = `folder-${Date.now()}`;

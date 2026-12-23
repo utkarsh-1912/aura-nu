@@ -5,6 +5,11 @@
  */
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
   const { auth } = await import("../firebase");
+  // After a full page load Firebase restores the session asynchronously; wait for that before deciding the user is
+  // signed out (pages opened directly, like /meetings, otherwise fail their first calls).
+  if (auth && !auth.currentUser && typeof auth.authStateReady === "function") {
+    await Promise.race([auth.authStateReady(), new Promise((r) => setTimeout(r, 5000))]).catch(() => undefined);
+  }
   const user = auth?.currentUser;
   if (!user) {
     return new Response(JSON.stringify({ error: "Sign in to use cloud features" }), {
