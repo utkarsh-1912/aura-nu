@@ -1888,7 +1888,7 @@ export default function WorkspacePage({
       workspaceName={activeWorkspaceName}
       onCreateNote={handleNewNote}
       onImport={openImport}
-      onInvite={() => navigate("/org/org-aura-main/admin")}
+      onInvite={() => navigate("/org/org-aura-main/admin?section=members&invite=1")}
       onPrefetchImport={prefetch.importer}
     />
   );
@@ -1985,7 +1985,9 @@ export default function WorkspacePage({
         workspaceNotes: deferredEditorNotes,
         openNote: openNoteById,
         createNoteWithTitle,
-        onBack: isMobile ? () => setActiveNoteId(null) : undefined,
+        // Board home: one back button in the editor header (no separate bar). Phones always get one.
+        onBack: isMobile || (boardActive && isBoardScope(activeFolder)) ? () => setActiveNoteId(null) : undefined,
+        backLabel: boardActive && isBoardScope(activeFolder) ? (activeFolder === "Dashboard" ? "Board" : scopeTitleOf(activeFolder)) : undefined,
         syncState,
         onOpenSketch: () => { prefetch.ink(); setShowDrawingPad(true); },
       } satisfies EditorExtras}
@@ -2085,8 +2087,9 @@ export default function WorkspacePage({
         view={viewMode === "list" ? "list" : "board"}
         onChangeView={setViewMode}
         viewToggle={viewSwitcher}
-        onShare={() => navigate("/org/org-aura-main/admin")}
-        shareLabel="Share"
+        // Board level: invite teammates (notes are shared one by one from the note's Share button).
+        onShare={() => navigate("/org/org-aura-main/admin?section=members&invite=1")}
+        shareLabel="Invite"
         moreItems={boardMoreItems(scope)}
         onNewNote={(folderId) => createNoteInFolder(folderId, scope)}
         onAskAi={askAi}
@@ -2384,10 +2387,7 @@ export default function WorkspacePage({
                     </div>
                   )
                 ) : scopeIsBoard && !isFocusMode ? (
-                  <>
-                    {backBar(activeFolder === "Dashboard" ? "Back to board" : `Back to ${scopeTitleOf(activeFolder)}`, () => setActiveNoteId(null))}
-                    <div className="flex min-h-0 flex-1">{editorEl(() => setIsAiPanelOpen(true))}</div>
-                  </>
+                  <div className="flex min-h-0 flex-1">{editorEl(() => setIsAiPanelOpen(true))}</div>
                 ) : (
                   editorEl(() => setIsAiPanelOpen(true))
                 )}

@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { THEME_EVENT, setThemePreference } from "./ui/theme";
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams } from "react-router-dom";
 import PwaShell from "./features/pwa/PwaShell";
 import { captureLaunchIntent } from "./features/pwa/launch";
 import { AuthProvider, useAuth } from "./features/auth/AuthProvider";
@@ -101,12 +101,18 @@ function HomeRedirect() {
   return <Navigate to={useWorkspaceHome()} replace />;
 }
 
+/** Org pages take the org id from the URL; "org-aura-main" is only the placeholder the org pages resolve to your org. */
+function WithOrgId({ children }: { children: (orgId: string) => React.ReactNode }) {
+  const { orgId } = useParams();
+  return <>{children(orgId || "org-aura-main")}</>;
+}
+
 function AppRoutes() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const { theme, activeTheme, setTheme } = useThemeController();
   const email = user?.email ?? "";
-  const orgId = "org-aura-main";
+  const orgId = "org-aura-main"; // placeholder for /org without an id; resolved to the user's org by the org pages
 
   const handleSignOut = useCallback(async () => {
     await signOut();
@@ -148,13 +154,17 @@ function AppRoutes() {
           path="/org/:orgId"
           element={
             <Guard>
-              <OrgHubPage
-                theme={activeTheme}
-                orgId={orgId}
-                userEmail={email}
-                onNavigateToAdmin={() => navigate(`/org/${orgId}/admin`)}
-                onNavigateToWorkspace={(wsId) => navigate(`/w/${wsId}/dashboard`)}
-              />
+              <WithOrgId>
+                {(id) => (
+                  <OrgHubPage
+                    theme={activeTheme}
+                    orgId={id}
+                    userEmail={email}
+                    onNavigateToAdmin={() => navigate(`/org/${id}/admin`)}
+                    onNavigateToWorkspace={(wsId) => navigate(`/w/${wsId}/dashboard`)}
+                  />
+                )}
+              </WithOrgId>
             </Guard>
           }
         />
@@ -162,7 +172,9 @@ function AppRoutes() {
           path="/org/:orgId/admin"
           element={
             <Guard>
-              <AdminConsolePage theme={activeTheme} orgId={orgId} userEmail={email} onNavigateBack={() => navigate(`/org/${orgId}`)} />
+              <WithOrgId>
+                {(id) => <AdminConsolePage theme={activeTheme} orgId={id} userEmail={email} onNavigateBack={() => navigate(`/org/${id}`)} />}
+              </WithOrgId>
             </Guard>
           }
         />

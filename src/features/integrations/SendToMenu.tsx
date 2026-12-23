@@ -5,7 +5,7 @@
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { Send } from "lucide-react";
-import { Alert, Button, Dialog, Field, Input, Menu, Textarea, type MenuEntry } from "../../ui";
+import { Alert, Button, Dialog, Field, IconButton, Input, Menu, Textarea, type MenuEntry } from "../../ui";
 import { createIntegrationsApi, describeError, type FetchFn, type IntegrationsApi } from "./api";
 import type { ConnectionInfo, ConnectorActionInfo, ConnectorInfo, IntegrationActionId } from "./types";
 
@@ -29,13 +29,15 @@ export function prefill(action: IntegrationActionId, note: SendableNote, noteUrl
 
 interface Target { conn: ConnectionInfo; connector: ConnectorInfo; action: ConnectorActionInfo }
 
-export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegrations }: {
+export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegrations, compact }: {
   note: SendableNote;
   fetchFn?: FetchFn;
   api?: IntegrationsApi;
   noteUrl?: string;
   /** Shown when there are no connections ("Set up integrations"). */
   onOpenIntegrations?: () => void;
+  /** Icon-only trigger, for crowded toolbars. */
+  compact?: boolean;
 }) {
   const api = useMemo(() => apiProp ?? createIntegrationsApi(fetchFn ?? ((i, init) => import("../../lib/apiClient").then((m) => m.apiFetch(i, init)))), [apiProp, fetchFn]);
   const [targets, setTargets] = useState<Target[] | null>(null);
@@ -98,7 +100,9 @@ export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegra
     <>
       <Menu
         items={items}
-        trigger={({ toggle, props }) => (
+        trigger={({ toggle, props }) => compact ? (
+          <IconButton {...props} label="Send to..." onClick={toggle} className="max-md:!h-10 max-md:!w-10"><Send size={15} /></IconButton>
+        ) : (
           <Button {...props} size="sm" variant="ghost" leadingIcon={<Send size={13} />} onClick={toggle}>Send to...</Button>
         )}
       />

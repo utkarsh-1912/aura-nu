@@ -96,6 +96,8 @@ export interface EditorExtras {
   createNoteWithTitle?: (title: string) => string | undefined;
   /** Phones: return to the notes list. */
   onBack?: () => void;
+  /** Label for the back button (e.g. the board or folder the note was opened from). */
+  backLabel?: string;
   /** Live note sync state (useNoteSync) for the status bar. */
   syncState?: SyncState;
   /** Opens the sketch capture dialog (InkCanvas). */
@@ -180,12 +182,12 @@ export default function EditorArea({
   // One comments fetch shared by the editor highlights and the panel, so highlights show while the panel is closed.
   const [pendingAnchor, setPendingAnchor] = useState<CommentAnchor | null>(null);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const commentsData = useComments(currentUserEmail && !note.isTrashed ? note.id : null);
+  const commentsData = useComments(currentUserEmail && note && !note.isTrashed ? note.id : null);
   const commentAnchors = useMemo(
     () => commentsData.threads.filter((t) => t.anchor && !t.resolved).map((t) => ({ threadId: t.id, anchor: t.anchor! })),
     [commentsData.threads],
   );
-  useEffect(() => { setPendingAnchor(null); setActiveThreadId(null); }, [note.id]);
+  useEffect(() => { setPendingAnchor(null); setActiveThreadId(null); }, [note?.id]);
   // The plain-text helper lives with the TipTap extension; load it with the panel so TipTap stays out of the first load.
   const [plainTextOf, setPlainTextOf] = useState<null | ((e: TipTapEditor) => string)>(null);
   useEffect(() => {
@@ -1999,12 +2001,20 @@ export default function EditorArea({
           {/* Action bar (48px) */}
           <div className="flex h-12 w-full min-w-0 flex-nowrap items-center justify-between gap-2 px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2 text-[12px] text-fg-muted">
-              {extras?.onBack && (
-                <IconButton label="Back to notes" className="md:hidden max-md:!h-10 max-md:!w-10" onClick={extras.onBack}>
-                  <ArrowLeft size={16} />
-                </IconButton>
+              {extras?.onBack ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon={<ArrowLeft size={14} />}
+                  onClick={extras.onBack}
+                  aria-label={`Back to ${extras.backLabel ?? folderName}`}
+                  className="-ml-1.5 min-w-0 max-w-[240px] max-md:h-10"
+                >
+                  <span className="truncate">{extras.backLabel ?? folderName}</span>
+                </Button>
+              ) : (
+                <span className="truncate">{folderName}</span>
               )}
-              <span className="truncate">{folderName}</span>
               {encrypted && <Badge tone="success" className="gap-1"><ShieldCheck size={10} />Encrypted</Badge>}
               {note.isLocked && (
                 <Badge tone="accent" className="gap-1"><Lock size={10} />Locked</Badge>
@@ -2090,6 +2100,7 @@ export default function EditorArea({
                   <SendToMenu
                     note={{ id: note.id, title: note.title || "Untitled Note", content: note.content }}
                     onOpenIntegrations={() => navigate("/integrations")}
+                    compact
                   />
                 </Suspense>
               )}
@@ -2113,52 +2124,12 @@ export default function EditorArea({
                 </span>
               )}
 
-              {/* Version History - Desktop only */}
-              <IconButton
-                id="version-history-btn"
-                label="Version history"
-                aria-pressed={showHistory}
-                onClick={() => setShowHistory(!showHistory)}
-                onMouseEnter={() => prefetchPanel.history()}
-                className={cn("hidden md:inline-flex", showHistory && "!bg-accent-soft !text-accent")}
-              >
-                <History size={15} />
-              </IconButton>
-
-              {/* Find/Search within Note - Desktop only */}
-              <IconButton
-                label="Find in note"
-                aria-pressed={showFindBar}
-                onClick={() => {
-                  const next = !showFindBar;
-                  setFindWithReplace(false);
-                  setShowFindBar(next);
-                  if (!next) setFindQuery("");
-                }}
-                className={cn("hidden md:inline-flex", showFindBar && "!bg-accent-soft !text-accent")}
-              >
-                <Search size={15} />
-              </IconButton>
-
-              {/* Text to Speech button */}
-              <IconButton
-                label={isSpeaking ? "Stop reading aloud" : "Read note aloud"}
-                aria-pressed={isSpeaking}
-                onClick={handleToggleSpeak}
-                className={cn(isSpeaking && "!bg-danger-soft !text-danger")}
-              >
-                {isSpeaking ? <VolumeX size={15} className="motion-safe:animate-pulse" /> : <Volume2 size={15} />}
-              </IconButton>
-
-              {/* Focus Mode button - Desktop only */}
-              <IconButton
-                id="focus-mode-btn"
-                label="Focus mode (Alt+F)"
-                onClick={() => setIsFocusMode(!isFocusMode)}
-                className="hidden md:inline-flex"
-              >
-                <Maximize2 size={15} />
-              </IconButton>
+              {/* While reading aloud, keep a visible stop control (starting it lives in the menu). */}
+              {isSpeaking && (
+                <IconButton label="Stop reading aloud" aria-pressed onClick={handleToggleSpeak} className="!bg-danger-soft !text-danger">
+                  <VolumeX size={15} className="motion-safe:animate-pulse" />
+                </IconButton>
+              )}
 
               {/* Launch AI panel trigger if closed */}
               {!isAiPanelOpen && (
@@ -2202,31 +2173,47 @@ export default function EditorArea({
                         : "bg-panel border-line text-fg"
                     }`}
                   >
+                    {/* Note tools (were separate toolbar icons) */}
+                    <button
+                      id="version-history-btn"
+                      onMouseEnter={() => prefetchPanel.history()}
+                      onClick={() => { setShowHistory(!showHistory); setShowMoreMenu(false); }}
+                      className="flex items-center gap-2.5 w-full text-left px-3 py-2 max-md:min-h-10 rounded-lg text-xs transition-colors hover:bg-hover"
+                    >
+                      <History size={13} />
+                      <span>Version history</span>
+                    </button>
+                    <button
+                      onClick={() => { setFindWithReplace(false); setShowFindBar(!showFindBar); setFindQuery(""); setShowMoreMenu(false); }}
+                      className="flex items-center gap-2.5 w-full text-left px-3 py-2 max-md:min-h-10 rounded-lg text-xs transition-colors hover:bg-hover"
+                    >
+                      <Search size={13} />
+                      <span>Find in note</span>
+                    </button>
+                    <button
+                      onClick={() => { handleToggleSpeak(); setShowMoreMenu(false); }}
+                      className="flex items-center gap-2.5 w-full text-left px-3 py-2 max-md:min-h-10 rounded-lg text-xs transition-colors hover:bg-hover"
+                    >
+                      {isSpeaking ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                      <span>{isSpeaking ? "Stop reading aloud" : "Read aloud"}</span>
+                    </button>
+                    {!isMobile && (
+                      <button
+                        id="focus-mode-btn"
+                        onClick={() => { setIsFocusMode(!isFocusMode); setShowMoreMenu(false); }}
+                        className="flex items-center gap-2.5 w-full text-left px-3 py-2 max-md:min-h-10 rounded-lg text-xs transition-colors hover:bg-hover"
+                      >
+                        <Maximize2 size={13} />
+                        <span className="flex-1">Focus mode</span>
+                        <span className="text-[10px] text-fg-subtle">Alt+F</span>
+                      </button>
+                    )}
+                    <div className="h-px bg-line my-1" />
+
                     {/* Mobile Only Actions Group */}
                     {isMobile && (
                       <>
-                        <button
-                          onClick={() => {
-                            setShowHistory(!showHistory);
-                            setShowMoreMenu(false);
-                          }}
-                          className="flex items-center gap-2.5 w-full text-left px-3 py-2 max-md:min-h-10 rounded-lg text-xs transition-colors hover:bg-hover"
-                        >
-                          <History size={13} />
-                          <span>Version History</span>
-                        </button>
 
-                        <button
-                          onClick={() => {
-                            setShowFindBar(!showFindBar);
-                            setFindQuery("");
-                            setShowMoreMenu(false);
-                          }}
-                          className="flex items-center gap-2.5 w-full text-left px-3 py-2 max-md:min-h-10 rounded-lg text-xs transition-colors hover:bg-hover"
-                        >
-                          <Search size={13} />
-                          <span>Find in Note</span>
-                        </button>
 
                         {!note.isTrashed && !note.isArchived && (
                           <div className="flex flex-col gap-0.5 border-t border-line pt-1.5 mt-1.5">
@@ -3070,6 +3057,7 @@ export default function EditorArea({
             notes={extras.workspaceNotes ?? []}
             onOpenNote={extras.openNote}
             onOpenFullGraph={() => navigate(`/graph?ws=${note.workspaceId}&note=${note.id}`)}
+            collapsible
           />
         </Suspense>
       )}
