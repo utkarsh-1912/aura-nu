@@ -29,7 +29,7 @@ export function prefill(action: IntegrationActionId, note: SendableNote, noteUrl
 
 interface Target { conn: ConnectionInfo; connector: ConnectorInfo; action: ConnectorActionInfo }
 
-export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegrations, compact }: {
+export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegrations, compact, leadingItems, triggerLabel, triggerIcon }: {
   note: SendableNote;
   fetchFn?: FetchFn;
   api?: IntegrationsApi;
@@ -38,6 +38,11 @@ export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegra
   onOpenIntegrations?: () => void;
   /** Icon-only trigger, for crowded toolbars. */
   compact?: boolean;
+  /** Entries shown above the integration targets (e.g. "Share with people"), followed by a separator. */
+  leadingItems?: MenuEntry[];
+  /** Accessible label and icon for the compact trigger (default "Send to..." with a send icon). */
+  triggerLabel?: string;
+  triggerIcon?: React.ReactNode;
 }) {
   const api = useMemo(() => apiProp ?? createIntegrationsApi(fetchFn ?? ((i, init) => import("../../lib/apiClient").then((m) => m.apiFetch(i, init)))), [apiProp, fetchFn]);
   const [targets, setTargets] = useState<Target[] | null>(null);
@@ -69,13 +74,14 @@ export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegra
     setValues(prefill(t.action.id, note, noteUrl));
   };
 
-  const items: MenuEntry[] = loadError
+  const targetItems: MenuEntry[] = loadError
     ? [{ id: "err", label: "Integrations unavailable", disabled: true, onSelect: () => undefined }]
     : targets === null
       ? [{ id: "loading", label: "Loading connections...", disabled: true, onSelect: () => undefined }]
       : targets.length === 0
         ? [{ id: "setup", label: "Set up integrations", disabled: !onOpenIntegrations, onSelect: () => onOpenIntegrations?.() }]
         : targets.map((t) => ({ id: `${t.conn.id}:${t.action.id}`, label: `${VERB[t.action.id] ?? t.action.name} ${t.conn.label}`, onSelect: () => open(t) }));
+  const items: MenuEntry[] = leadingItems?.length ? [...leadingItems, "separator", ...targetItems] : targetItems;
 
   const submit = async () => {
     if (!active) return;
@@ -101,7 +107,7 @@ export function SendToMenu({ note, fetchFn, api: apiProp, noteUrl, onOpenIntegra
       <Menu
         items={items}
         trigger={({ toggle, props }) => compact ? (
-          <IconButton {...props} label="Send to..." onClick={toggle} className="max-md:!h-10 max-md:!w-10"><Send size={15} /></IconButton>
+          <IconButton {...props} label={triggerLabel ?? "Send to..."} onClick={toggle} className="max-md:!h-10 max-md:!w-10">{triggerIcon ?? <Send size={15} />}</IconButton>
         ) : (
           <Button {...props} size="sm" variant="ghost" leadingIcon={<Send size={13} />} onClick={toggle}>Send to...</Button>
         )}

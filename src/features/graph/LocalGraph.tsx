@@ -3,6 +3,7 @@
  * keyboard-accessible list of the same neighbours. Mount: <LocalGraph noteId={note.id} notes={notes} onOpenNote={open} />.
  */
 import React, { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronRight, Network } from "lucide-react";
 import type { LinkIndex, LinkNote } from "../../core/links";
 import { GraphCanvas } from "./GraphCanvas";
@@ -20,10 +21,14 @@ export interface LocalGraphProps {
   onOpenFullGraph?: () => void;
   /** Collapsible footer row under the editor (matches "Linked notes"); closed by default. */
   collapsible?: boolean;
+  /** Docked into a host status bar: a compact toggle here, the open graph rendered into `target`. */
+  dock?: { open: boolean; onToggle: () => void; target: HTMLElement | null };
 }
 
-export function LocalGraph({ noteId, notes, onOpenNote, index, depth = 1, height = 180, onOpenFullGraph, collapsible }: LocalGraphProps) {
-  const [open, setOpen] = useState(false);
+export function LocalGraph({ noteId, notes, onOpenNote, index, depth = 1, height = 180, onOpenFullGraph, collapsible, dock }: LocalGraphProps) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = dock ? dock.open : ownOpen;
+  const setOpen = (v: boolean) => (dock ? dock.onToggle() : setOwnOpen(v));
   const graph = useMemo(() => localGraph(buildGraph(notes, { index }), noteId, depth), [notes, index, noteId, depth]);
   const neighbours = graph.nodes.filter((n) => n.id !== noteId).sort((a, b) => a.title.localeCompare(b.title));
 
@@ -46,6 +51,34 @@ export function LocalGraph({ noteId, notes, onOpenNote, index, depth = 1, height
       </ul>
     </>
   );
+
+  if (dock) {
+    return (
+      <>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Local graph: ${neighbours.length} linked`}
+          onClick={() => setOpen(!open)}
+          className={`inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[12px] hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent ${open ? "bg-active text-fg" : ""}`}
+        >
+          <Network size={13} aria-hidden />
+          <span className="tabular-nums">{neighbours.length} linked</span>
+        </button>
+        {open && dock.target && createPortal(
+          <section aria-label="Local graph" className="space-y-2 pt-2 select-none">
+            {onOpenFullGraph && (
+              <div className="flex justify-end">
+                <button type="button" onClick={onOpenFullGraph} className="text-[12px] text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent">Open full graph</button>
+              </div>
+            )}
+            {body}
+          </section>,
+          dock.target,
+        )}
+      </>
+    );
+  }
 
   if (collapsible) {
     const Chevron = open ? ChevronDown : ChevronRight;

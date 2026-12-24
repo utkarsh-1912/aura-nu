@@ -584,10 +584,11 @@
 }
 
 /* Table interactive cells focus styles */
-[contenteditable="true"] {
-  transition: all 0.15s ease-in-out;
+/* (Scoped away from the note editor, which would otherwise tint blue as a whole while focused.) */
+[contenteditable="true"]:not(.ProseMirror) {
+  transition: background-color 0.15s ease-in-out;
 }
-[contenteditable="true"]:focus {
+[contenteditable="true"]:not(.ProseMirror):focus {
   background-color: rgba(59, 130, 246, 0.08);
   outline: none;
 }

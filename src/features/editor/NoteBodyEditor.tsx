@@ -107,6 +107,19 @@ export default function NoteBodyEditor({
     cb.current.onEditorReady?.(ed);
   }, []);
 
+  // Toolbar buttons, menus and other editor commands change the document without a key or input
+  // event on the wrapper. Count a document change made while the editor has focus as a real edit
+  // (mount-time normalisation happens unfocused; remote collaboration updates carry y-sync meta).
+  useEffect(() => {
+    if (!editor) return;
+    const onTr = ({ transaction }: { transaction: { docChanged: boolean; getMeta: (k: string) => unknown } }) => {
+      if (!transaction.docChanged || transaction.getMeta("y-sync$")) return;
+      if (editor.isFocused || editor.view.hasFocus()) dirty.current = true;
+    };
+    editor.on("transaction", onTr);
+    return () => { editor.off("transaction", onTr); };
+  }, [editor]);
+
   // Flush a pending (debounced) edit when this editor unmounts (note switch / mode switch).
   useEffect(() => () => {
     if (!dirty.current) return;

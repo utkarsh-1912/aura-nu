@@ -58,11 +58,12 @@ import {
 import { Note, Workspace, Folder, Settings } from "../types";
 import CodeBlockContainer from "./CodeBlockContainer";
 import TableContainer from "./TableContainer";
-import { Alert, Badge, Button, IconButton, Kbd, Segmented, Sheet, cn } from "../ui";
+import { Alert, Badge, Button, IconButton, Kbd, Menu, Segmented, Sheet, cn, type MenuEntry } from "../ui";
+import { Check as CheckMark, UserPlus as UserPlusIcon } from "lucide-react";
 import type { Editor as TipTapEditor, AnyExtension } from "@tiptap/core";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import NoteBodyEditor, { type NoteBodyCollab } from "../features/editor/NoteBodyEditor";
-import TipTapToolbar, { LinkPopover } from "../features/editor/TipTapToolbar";
+import TipTapToolbar, { LinkPopover, markUserEdit } from "../features/editor/TipTapToolbar";
 import FindReplaceBar from "../features/editor/FindReplaceBar";
 import ImageInsertDialog, { type InsertImage } from "../features/editor/ImageInsertDialog";
 import { SLASH_COMMANDS, type SlashCommandId } from "../features/editor/slashCommands";
@@ -225,7 +226,7 @@ export default function EditorArea({
       seed: (ed) => { collabMod.seedFromMarkdown?.(ydoc, contentRef.current, ed.extensionManager.extensions); },
     };
   }, [collabExtensions, collabKey, collabSnap?.synced, collabMod]);
-  useEffect(() => { setLinkOpen(false); setImageNotice(null); setShareOpen(false); }, [note?.id]);
+  useEffect(() => { setLinkOpen(false); setImageNotice(null); setShareOpen(false); setFooterPanel(null); }, [note?.id]);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
   const [slashMenuCoords, setSlashMenuCoords] = useState({ top: 0, left: 0 });
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -275,9 +276,10 @@ export default function EditorArea({
 
   const [localContent, setLocalContent] = useState("");
   const [isMobile, setIsMobile] = useState(false);
+  // Status-bar panels (linked notes / local graph): which is open, and the container they render into.
+  const [footerPanel, setFooterPanel] = useState<"links" | "graph" | null>(null);
+  const [footerDock, setFooterDock] = useState<HTMLDivElement | null>(null);
   const [mobileSubTab, setMobileSubTab] = useState<"edit" | "preview">("edit");
-  const [showStatusDropdown, setShowStatusDropdown] = useState(false);
-  const statusDropdownRef = useRef<HTMLDivElement>(null);
   const tagContainerRef = useRef<HTMLDivElement>(null);
   const [isTagsExpanded, setIsTagsExpanded] = useState(false);
   const [showFindBar, setShowFindBar] = useState(false);
@@ -335,17 +337,6 @@ export default function EditorArea({
     };
   }, [showMoreMenu]);
 
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (showStatusDropdown && statusDropdownRef.current && !statusDropdownRef.current.contains(event.target as Node)) {
-        setShowStatusDropdown(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [showStatusDropdown]);
 
   // States to keep track of per-code-block configurations
   const [codeBlockWordWrap, setCodeBlockWordWrap] = useState<Record<string, boolean>>({});
@@ -1159,6 +1150,7 @@ export default function EditorArea({
   const insertImage = (img: InsertImage) => {
     setImageNotice(null);
     if (tiptapActive && tiptapEditor && !tiptapEditor.isDestroyed) {
+      markUserEdit(tiptapEditor);
       tiptapEditor.chain().focus().setImage({ src: img.src, alt: img.alt }).run();
       return;
     }
@@ -1998,10 +1990,11 @@ export default function EditorArea({
       {/* Top Header Controls Bar */}
       {!isFocusMode && (
         <div className="flex flex-col flex-shrink-0 select-none border-b border-line bg-surface">
-          {/* Action bar (48px) */}
-          <div className="flex h-12 w-full min-w-0 flex-nowrap items-center justify-between gap-2 px-3 sm:px-4">
+          {/* Action bar (44px) */}
+          <div className="flex h-11 w-full min-w-0 flex-nowrap items-center justify-between gap-2 px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2 text-[12px] text-fg-muted">
-              {extras?.onBack ? (
+              {/* Phones already have a back button in the app's top bar. */}
+              {isMobile ? null : extras?.onBack ? (
                 <Button
                   variant="ghost"
                   size="sm"
@@ -2025,63 +2018,52 @@ export default function EditorArea({
 
             {/* Right Action buttons */}
             <div className="flex items-center gap-1 flex-shrink-0">
-              {!note.isTrashed && !note.isArchived && (
-                <div className="relative shrink-0 max-md:hidden" ref={statusDropdownRef}>
-                  <button
-                    type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={showStatusDropdown}
-                    onClick={() => setShowStatusDropdown(!showStatusDropdown)}
-                    className={cn(
-                      "flex h-8 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] font-medium cursor-pointer transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent",
-                      note.status === "Published" ? "text-success" : note.status === "In Review" ? "text-warning" : "text-fg-muted",
+              {/* One control for how the note is shown (Edit / Split / Preview) and its status. */}
+              {(!encrypted || (!note.isTrashed && !note.isArchived)) && (() => {
+                const canSetStatus = !note.isTrashed && !note.isArchived;
+                const status = note.status || "Draft";
+                const dot = (st: string) => (
+                  <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", st === "Published" ? "bg-success" : st === "In Review" ? "bg-warning" : "bg-fg-subtle")} />
+                );
+                const modes = [
+                  { id: "edit" as const, label: "Edit", icon: <Edit3 size={13} aria-hidden /> },
+                  { id: "split" as const, label: "Split view", icon: <Columns size={13} aria-hidden /> },
+                  { id: "preview" as const, label: "Preview", icon: <Eye size={13} aria-hidden /> },
+                ];
+                const current = modes.find((m) => m.id === effectiveMode) ?? modes[0];
+                const items: MenuEntry[] = [];
+                if (!encrypted) {
+                  items.push({ id: "h-view", label: "View", disabled: true, onSelect: () => undefined });
+                  for (const m of modes) items.push({ id: `v-${m.id}`, label: m.label, icon: viewMode === m.id ? <CheckMark size={13} aria-hidden /> : m.icon, onSelect: () => setViewMode(m.id) });
+                }
+                if (canSetStatus) {
+                  if (items.length) items.push("separator");
+                  items.push({ id: "h-status", label: "Status", disabled: true, onSelect: () => undefined });
+                  for (const st of ["Draft", "In Review", "Published"] as const) {
+                    items.push({ id: `s-${st}`, label: st, icon: status === st ? <CheckMark size={13} aria-hidden /> : <span className="flex w-[13px] justify-center">{dot(st)}</span>, onSelect: () => handleUpdateStatus(st) });
+                  }
+                }
+                return (
+                  <Menu
+                    align="end"
+                    items={items}
+                    trigger={({ toggle, props }) => (
+                      <button
+                        {...props}
+                        type="button"
+                        onClick={toggle}
+                        aria-label={`View and status: ${current.label}, ${status}`}
+                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
+                      >
+                        {canSetStatus && dot(status)}
+                        {!encrypted && current.icon}
+                        <span className="max-sm:hidden">{encrypted ? status : current.label}</span>
+                        <ChevronDown size={11} className="shrink-0 opacity-70" aria-hidden />
+                      </button>
                     )}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${
-                      note.status === "Published" ? "bg-success" : note.status === "In Review" ? "bg-warning" : "bg-fg-subtle"
-                    }`}></span>
-                    <span>{note.status || "Draft"}</span>
-                    <ChevronDown size={11} className="shrink-0 opacity-70" />
-                  </button>
-
-                  {showStatusDropdown && (
-                    <div role="menu" className="absolute right-0 mt-1.5 w-40 rounded-lg shadow-pop border border-line bg-raised p-1 z-50 flex flex-col text-fg">
-                      {(["Draft", "In Review", "Published"] as const).map((status) => (
-                        <button
-                          key={status}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            handleUpdateStatus(status);
-                            setShowStatusDropdown(false);
-                          }}
-                          className={`w-full min-h-9 text-left px-2 rounded-md text-[13px] transition-colors hover:bg-hover flex items-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-accent ${
-                            note.status === status ? "font-medium text-accent" : ""
-                          }`}
-                        >
-                          <span className={`w-1.5 h-1.5 rounded-full ${
-                            status === "Published" ? "bg-success" : status === "In Review" ? "bg-warning" : "bg-fg-subtle"
-                          }`}></span>
-                          <span>{status}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {!encrypted && (
-                <Segmented
-                  size="sm"
-                  value={viewMode}
-                  onChange={setViewMode}
-                  className="shrink-0"
-                  items={[
-                    { id: "edit", label: "Edit", icon: <Edit3 size={12} aria-hidden /> },
-                    { id: "split", label: "Split", icon: <Columns size={12} aria-hidden /> },
-                    { id: "preview", label: "Preview", icon: <Eye size={12} aria-hidden /> },
-                  ]}
-                />
-              )}
+                  />
+                );
+              })()}
 
               {currentUserEmail && !note.isTrashed && (
                 <IconButton
@@ -2095,26 +2077,18 @@ export default function EditorArea({
                 </IconButton>
               )}
 
+              {/* Share: people (when sharing is available) and integrations, in one menu. */}
               {!note.isTrashed && (
                 <Suspense fallback={null}>
                   <SendToMenu
                     note={{ id: note.id, title: note.title || "Untitled Note", content: note.content }}
                     onOpenIntegrations={() => navigate("/integrations")}
                     compact
+                    triggerLabel="Share"
+                    triggerIcon={<Share2 size={15} />}
+                    leadingItems={hasShareDialog ? [{ id: "share-people", label: "Share with people...", icon: <UserPlusIcon size={13} aria-hidden />, onSelect: () => { void loadShareDialog(); setShareOpen(true); } }] : undefined}
                   />
                 </Suspense>
-              )}
-
-              {hasShareDialog && !note.isTrashed && (
-                <IconButton
-                  label="Share"
-                  aria-haspopup="dialog"
-                  onClick={() => setShareOpen(true)}
-                  onMouseEnter={() => void loadShareDialog()}
-                  className="max-md:!h-10 max-md:!w-10"
-                >
-                  <Share2 size={15} />
-                </IconButton>
               )}
 
               {/* Clipboard feedback indicator */}
@@ -2574,7 +2548,7 @@ export default function EditorArea({
         </div>
 
           {/* Title + properties column */}
-          <div className="mx-auto w-full max-w-[720px] px-4 sm:px-6 pt-4 pb-3 flex flex-col gap-2 min-w-0">
+          <div className="mx-auto w-full max-w-[720px] px-4 sm:px-6 pt-1 pb-2.5 flex flex-col gap-1 min-w-0">
             <input
               id="active-note-title-input"
               type="text"
@@ -2597,19 +2571,11 @@ export default function EditorArea({
               <span aria-hidden className="h-3 w-px bg-line" />
               <span>Edited {new Date(note.updatedAt).toLocaleDateString([], { month: "short", day: "numeric" })}, {new Date(note.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
               <span aria-hidden className="h-3 w-px bg-line" />
-              <span className="tabular-nums">{note.wordCount} words</span>
-              <span className="tabular-nums">{note.readingTime} min read</span>
-            </div>
 
-          <div ref={tagContainerRef} className="flex items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none w-full select-text">
-            <span className="text-[12px] font-medium text-fg-subtle flex items-center gap-1 mr-1 shrink-0">
-              <Tag size={12} />
-              Tags
-            </span>
+          <div ref={tagContainerRef} className="flex min-w-0 flex-1 items-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none select-text">
+            <Tag size={12} className="shrink-0 text-fg-subtle" aria-label="Tags" />
 
-            {note.tags.length === 0 ? (
-              <span className="text-[12px] text-fg-subtle mr-1 shrink-0">None yet</span>
-            ) : (
+            {note.tags.length === 0 ? null : (
               <>
                 {((isMobile && !isTagsExpanded) ? note.tags.slice(0, 2) : note.tags).map((tag) => (
                   <span
@@ -2682,6 +2648,7 @@ export default function EditorArea({
               </form>
             )}
           </div>
+            </div>
           </div>
         </div>
       )}
@@ -3047,31 +3014,42 @@ export default function EditorArea({
         )}
       </div>
 
-      {!isFocusMode && extras?.indexes && extras.openNote && !encrypted && (
-        <BacklinksPanel note={note} notes={extras.workspaceNotes ?? []} indexes={extras.indexes} onOpenNote={extras.openNote} />
-      )}
-      {!isFocusMode && extras?.openNote && !encrypted && (
-        <Suspense fallback={null}>
-          <LocalGraph
-            noteId={note.id}
-            notes={extras.workspaceNotes ?? []}
-            onOpenNote={extras.openNote}
-            onOpenFullGraph={() => navigate(`/graph?ws=${note.workspaceId}&note=${note.id}`)}
-            collapsible
-          />
-        </Suspense>
+      {/* Opened from the status bar: linked notes or the local graph, shown just above it. */}
+      {!isFocusMode && (
+        <div
+          ref={setFooterDock}
+          className={cn("max-h-72 shrink-0 overflow-y-auto border-t border-line bg-surface px-4 pb-2 sm:px-6 [&_section>div]:!px-0", !footerPanel && "hidden")}
+        />
       )}
 
       {/* Bottom Status Bar */}
       {!isFocusMode && (
-        <div className="px-4 sm:px-6 h-8 border-t border-line flex items-center justify-between gap-3 text-[12px] select-none bg-surface text-fg-muted pb-[env(safe-area-inset-bottom)] box-content">
+        <div className="px-3 sm:px-4 h-9 border-t border-line flex items-center justify-between gap-2 text-[12px] select-none bg-surface text-fg-muted pb-[env(safe-area-inset-bottom)] box-content">
           <div className="flex items-center gap-3 min-w-0">
-            <span className="tabular-nums hidden sm:inline">{note.wordCount} words</span>
-            <Badge
-              tone={note.isTrashed ? "danger" : note.isArchived ? "accent" : note.status === "Published" ? "success" : note.status === "In Review" ? "warning" : "neutral"}
-            >
-              {note.isTrashed ? "Trashed" : note.isArchived ? "Archived" : note.status || "Draft"}
-            </Badge>
+            <span className="tabular-nums hidden sm:inline">{note.wordCount} words · {note.readingTime} min read</span>
+            {(note.isTrashed || note.isArchived) && (
+              <Badge tone={note.isTrashed ? "danger" : "accent"}>{note.isTrashed ? "Trashed" : "Archived"}</Badge>
+            )}
+            {extras?.indexes && extras.openNote && !encrypted && (
+              <BacklinksPanel
+                note={note}
+                notes={extras.workspaceNotes ?? []}
+                indexes={extras.indexes}
+                onOpenNote={extras.openNote}
+                dock={{ open: footerPanel === "links", onToggle: () => setFooterPanel((p) => (p === "links" ? null : "links")), target: footerDock }}
+              />
+            )}
+            {extras?.openNote && !encrypted && (
+              <Suspense fallback={null}>
+                <LocalGraph
+                  noteId={note.id}
+                  notes={extras.workspaceNotes ?? []}
+                  onOpenNote={extras.openNote}
+                  onOpenFullGraph={() => navigate(`/graph?ws=${note.workspaceId}&note=${note.id}`)}
+                  dock={{ open: footerPanel === "graph", onToggle: () => setFooterPanel((p) => (p === "graph" ? null : "graph")), target: footerDock }}
+                />
+              </Suspense>
+            )}
             {collabWanted && (
               <span className="inline-flex min-w-0 items-center gap-1.5" role="status" title={collabPresence.detail}>
                 <span aria-hidden className={cn("h-1.5 w-1.5 shrink-0 rounded-full", collabPresence.dot)} />

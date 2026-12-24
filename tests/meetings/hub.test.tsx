@@ -105,7 +105,7 @@ describe("MeetingsPage (server render)", () => {
     expect(html).toContain("Upcoming (next 24 hours)");
     expect(html).toContain("Recent recordings");
     expect(html).toContain("Send the Q1 plan to finance");
-    expect(html).toContain("Due 2026-12-23");
+    expect(html).toMatch(/(Due|Overdue) 2026-12-23/); // the label depends on today's date
     expect(html).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 });

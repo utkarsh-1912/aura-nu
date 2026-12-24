@@ -3,6 +3,7 @@
  * cheap; unlinked mentions scan note text, so they are only computed while the panel is open).
  */
 import React, { useDeferredValue, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, ChevronRight, Link2 } from "lucide-react";
 import type { Note } from "../../types";
 import { Skeleton, cn } from "../../ui";
@@ -13,10 +14,17 @@ interface Props {
   notes: Note[];
   indexes: NoteIndexes;
   onOpenNote: (id: string) => void;
+  /**
+   * Docked into a status bar: renders only a compact toggle here, and the open list into `target`
+   * (a container the host places above its bar). Open state is owned by the host.
+   */
+  dock?: { open: boolean; onToggle: () => void; target: HTMLElement | null };
 }
 
-export default function BacklinksPanel({ note, notes, indexes, onOpenNote }: Props) {
-  const [open, setOpen] = useState(false);
+export default function BacklinksPanel({ note, notes, indexes, onOpenNote, dock }: Props) {
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = dock ? dock.open : ownOpen;
+  const setOpen = (v: boolean) => (dock ? dock.onToggle() : setOwnOpen(v));
   const version = useDeferredValue(indexes.version);
   const titleOf = useMemo(() => new Map(notes.map((n) => [n.id, n.title || "Untitled Note"])), [notes]);
   const building = indexes.status === "building";
@@ -33,22 +41,7 @@ export default function BacklinksPanel({ note, notes, indexes, onOpenNote }: Pro
   }, [indexes.link, note.id, note.title, version, open]);
 
   const Chevron = open ? ChevronDown : ChevronRight;
-  return (
-    <section aria-label="Linked notes" className="shrink-0 border-t border-line bg-surface select-none">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex h-10 w-full cursor-pointer items-center gap-2 px-4 text-left text-[12px] font-medium text-fg-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent sm:h-8 sm:px-6"
-      >
-        <Chevron size={13} aria-hidden />
-        <Link2 size={13} aria-hidden />
-        <span>Linked notes</span>
-        <span className="tabular-nums text-fg-subtle">
-          {building ? "indexing…" : `${backlinks.length} backlink${backlinks.length === 1 ? "" : "s"}`}
-        </span>
-      </button>
-      {open && (
+  const content = (
         <div className="max-h-56 overflow-y-auto px-4 pb-3 sm:px-6">
           {building && backlinks.length === 0 ? (
             <div className="space-y-2 py-1" aria-busy="true"><Skeleton className="h-3.5 w-1/2" /><Skeleton className="h-3.5 w-3/4" /></div>
@@ -87,7 +80,40 @@ export default function BacklinksPanel({ note, notes, indexes, onOpenNote }: Pro
             </>
           )}
         </div>
-      )}
+  );
+  if (dock) {
+    return (
+      <>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={`Linked notes: ${building ? "indexing" : `${backlinks.length} backlink${backlinks.length === 1 ? "" : "s"}`}`}
+          onClick={() => setOpen(!open)}
+          className={cn("inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-[12px] hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent", open && "bg-active text-fg")}
+        >
+          <Link2 size={13} aria-hidden />
+          <span className="tabular-nums">{building ? "indexing…" : `${backlinks.length} backlink${backlinks.length === 1 ? "" : "s"}`}</span>
+        </button>
+        {open && dock.target && createPortal(<section aria-label="Linked notes" className="select-none pt-2">{content}</section>, dock.target)}
+      </>
+    );
+  }
+  return (
+    <section aria-label="Linked notes" className="shrink-0 border-t border-line bg-surface select-none">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex h-10 w-full cursor-pointer items-center gap-2 px-4 text-left text-[12px] font-medium text-fg-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent sm:h-8 sm:px-6"
+      >
+        <Chevron size={13} aria-hidden />
+        <Link2 size={13} aria-hidden />
+        <span>Linked notes</span>
+        <span className="tabular-nums text-fg-subtle">
+          {building ? "indexing…" : `${backlinks.length} backlink${backlinks.length === 1 ? "" : "s"}`}
+        </span>
+      </button>
+      {open && content}
     </section>
   );
 }
