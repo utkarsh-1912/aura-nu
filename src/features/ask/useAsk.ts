@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AskError, askWorkspace, type AskResult, type AskScope, type AskSource } from "./askClient";
+import { createLocalAskRunner, mustRunLocally, type LocalAskOptions } from "./localAsk";
 
 export type AskStatus = "idle" | "searching" | "streaming" | "done" | "error";
 
@@ -16,11 +17,17 @@ export interface AskState {
 const INITIAL: AskState = { status: "idle", question: "", answer: "", sources: [], result: null, error: null };
 
 /** React state for one Ask conversation turn. ask() cancels any request in flight. */
-export function useAsk(opts: { scope?: AskScope; fetchFn?: (input: string, init?: RequestInit) => Promise<Response> } = {}) {
+export function useAsk(opts: {
+  scope?: AskScope;
+  fetchFn?: (input: string, init?: RequestInit) => Promise<Response>;
+  /** On-device Ask for the local-only policy: when set, the route decides local / blocked / server per question. */
+  local?: LocalAskOptions;
+} = {}) {
   const [state, setState] = useState<AskState>(INITIAL);
   const ctl = useRef<AbortController | null>(null);
   const optsRef = useRef(opts);
   optsRef.current = opts;
+  const localRunner = useRef<{ key: LocalAskOptions; run: ReturnType<typeof createLocalAskRunner> } | null>(null);
 
   useEffect(() => () => ctl.current?.abort(), []);
 
@@ -32,6 +39,16 @@ export function useAsk(opts: { scope?: AskScope; fetchFn?: (input: string, init?
     ctl.current = ac;
     setState({ ...INITIAL, status: "searching", question: q });
     try {
+      const local = optsRef.current.local;
+      if (local && mustRunLocally(local.route())) {
+        if (!localRunner.current || localRunner.current.key.notes !== local.notes || localRunner.current.key.createAsk !== local.createAsk) {
+          localRunner.current = { key: local, run: createLocalAskRunner(local) };
+        }
+        const result = await localRunner.current.run(q, ac.signal);
+        if (ac.signal.aborted) return;
+        setState((s) => ({ ...s, status: "done", result, answer: result.answer ?? "", sources: result.sources }));
+        return;
+      }
       const result = await askWorkspace({
         question: q,
         scope: scope ?? optsRef.current.scope,

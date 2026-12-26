@@ -471,6 +471,7 @@ export function createApp(o: AppOptions) {
     // Serverless functions have a short time limit: transcribe fewer ~30 s chunks per call there.
     ...(o.serverless ? { maxChunksPerCall: 2 } : {}),
     audit: (email, action, resource, meta) => log.info("audit", { audit: action, resource, by: email, ...meta }),
+    isOnHold: (email) => governance.isOnHold(email),
     log: (msg, error) => log.error(msg, { error }),
   }));
 

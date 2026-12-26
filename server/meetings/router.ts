@@ -87,6 +87,8 @@ export interface MeetingsDeps {
   /** Quota check + token metering (platform.aiMeter). */
   meter?: AiMeter;
   audit?: (email: string, action: string, resource: string, meta?: Record<string, unknown>) => void;
+  /** Legal hold (governance.isOnHold): while true, nothing of this user's meetings is deleted, raw audio included. */
+  isOnHold?: (email: string) => Promise<boolean>;
   log?: (msg: string, err?: unknown) => void;
   now?: () => number;
   /** Max bytes per audio chunk (default 4 MB: below Vercel's 4.5 MB request limit). */
@@ -107,7 +109,7 @@ const ID_RE = /^mtg_[0-9a-f-]{36}$/;
 const AUDIO_MIME = /^(audio\/[a-z0-9.+-]+|video\/webm|application\/octet-stream)$/;
 
 const STATUS: Record<MeetingsErrorCode, number> = {
-  UNAUTHENTICATED: 401, INVALID_REQUEST: 400, CONSENT_REQUIRED: 400, NOT_FOUND: 404, PAYLOAD_TOO_LARGE: 413,
+  UNAUTHENTICATED: 401, LEGAL_HOLD: 423, INVALID_REQUEST: 400, CONSENT_REQUIRED: 400, NOT_FOUND: 404, PAYLOAD_TOO_LARGE: 413,
   TOO_MANY_CHUNKS: 409, STT_UNAVAILABLE: 503, POLICY_BLOCKED: 403, QUOTA_EXCEEDED: 429, STT_FAILED: 502,
   NOTHING_TO_SUMMARIZE: 409, MEETINGS_FAILED: 500,
 };
@@ -116,6 +118,7 @@ const MESSAGE: Partial<Record<MeetingsErrorCode, string>> = {
   POLICY_BLOCKED: "Your workspace AI policy does not allow any configured transcription provider.",
   QUOTA_EXCEEDED: "AI usage limit reached.",
   NOT_FOUND: "Meeting not found.",
+  LEGAL_HOLD: "This account is under legal hold, so meetings and their audio cannot be deleted.",
 };
 
 function fail(res: Response, code: MeetingsErrorCode, error?: string, extra: Record<string, unknown> = {}) {
@@ -264,9 +267,12 @@ export function createMeetingsRouter(deps: MeetingsDeps): Router {
     res.json({ meeting: summary(m.id, next) });
   }));
 
+  const onHold = async (email: string) => (deps.isOnHold ? deps.isOnHold(email).catch((e) => { log("legal hold check failed", e); return true; }) : false);
+
   r.delete("/:id", wrap(async (req, res) => {
     const m = await load(req, res);
     if (!m) return;
+    if (await onHold(getUserEmail(req))) return fail(res, "LEGAL_HOLD");
     for (const c of await chunks.all({ meetingId: m.id })) await chunks.remove(c.id);
     for (const s of await segmentsCol.all({ meetingId: m.id })) await segmentsCol.remove(s.id);
     await meetings.remove(m.id);
@@ -277,6 +283,7 @@ export function createMeetingsRouter(deps: MeetingsDeps): Router {
   r.delete("/:id/audio", wrap(async (req, res) => {
     const m = await load(req, res);
     if (!m) return;
+    if (await onHold(getUserEmail(req))) return fail(res, "LEGAL_HOLD");
     let purged = 0, failed = 0;
     for (const c of await chunks.all({ meetingId: m.id })) {
       if (c.value.audio === null) continue;
@@ -348,6 +355,7 @@ export function createMeetingsRouter(deps: MeetingsDeps): Router {
       }
       if (reset) await meetings.update(m.id, (cur) => cur && { ...cur, counts: { ...cur.counts, failed: Math.max(0, cur.counts.failed - reset) } });
     }
+    const held = await onHold(email); // under legal hold, keep raw audio after transcription
     const pending = (await chunks.all({ meetingId: m.id, status: "pending" })).sort((a, b) => a.value.seq - b.value.seq);
     if (!pending.length) {
       const out: TranscribeResult = { processed: 0, failed: 0, remaining: 0, segmentsAdded: 0 };
@@ -404,7 +412,7 @@ export function createMeetingsRouter(deps: MeetingsDeps): Router {
         await segmentsCol.set(chunkId(m.id, c.seq), { meetingId: m.id, owner: c.owner, seq: c.seq, segments: segs });
         await chunks.update(row.id, (cur) => cur && {
           ...cur, status: "done", error: null, transcribedAt: iso(), provider: result!.provider, attempts: cur.attempts + 1,
-          audio: m.doc.keepAudio ? cur.audio : null,
+          audio: m.doc.keepAudio || held ? cur.audio : null,
         });
         await meetings.update(m.id, (cur) => cur && { ...cur, counts: { ...cur.counts, transcribed: cur.counts.transcribed + 1 }, updatedAt: iso() });
         processed++; added += segs.length; transientOnly = false;

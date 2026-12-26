@@ -3,6 +3,7 @@ import { ArrowUp, Check, Copy, FilePlus2, FileText, Square } from "lucide-react"
 import { Alert, Button, EmptyState, IconButton, Skeleton, Textarea, cn } from "../../ui";
 import { answerToMarkdown, splitCitations, type AskScope, type AskSource } from "./askClient";
 import { useAsk } from "./useAsk";
+import type { LocalAskOptions } from "./localAsk";
 
 export interface AskPanelProps {
   /** Opens the note and scrolls to / highlights the quoted span. */
@@ -14,6 +15,8 @@ export interface AskPanelProps {
   initialQuestion?: string;
   /** Opens AI settings / admin policy page from error states. */
   onOpenAiSettings?: () => void;
+  /** On-device Ask (local-only policy): pass useLocalAi().route/createAsk and the notes in scope. */
+  local?: LocalAskOptions;
   className?: string;
 }
 
@@ -30,8 +33,8 @@ const ERROR_COPY: Record<string, { title: string; body: string }> = {
  * "Ask your workspace": question box, streaming answer with numbered citations, Sources list, copy and save.
  * Answers come only from the caller's notes (trashed, locked and encrypted notes are never searched).
  */
-export function AskPanel({ onOpenCitation, onSaveAsNote, scope, initialQuestion, onOpenAiSettings, className }: AskPanelProps) {
-  const a = useAsk({ scope });
+export function AskPanel({ onOpenCitation, onSaveAsNote, scope, initialQuestion, onOpenAiSettings, local, className }: AskPanelProps) {
+  const a = useAsk({ scope, local });
   const [draft, setDraft] = useState(initialQuestion ?? "");
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState<"idle" | "saving" | "saved" | "failed">("idle");

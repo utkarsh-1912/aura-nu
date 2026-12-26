@@ -98,6 +98,7 @@ export interface TranscribeResult {
 /** Error codes the meetings API answers with (body: { error, code }). */
 export type MeetingsErrorCode =
   | "UNAUTHENTICATED"
+  | "LEGAL_HOLD"
   | "INVALID_REQUEST"
   | "CONSENT_REQUIRED"
   | "NOT_FOUND"

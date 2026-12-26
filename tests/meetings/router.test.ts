@@ -472,3 +472,32 @@ describe("STT provider configuration", () => {
     expect(inferLocality("https://api.openai.com/v1", "self-host")).toBe("self-host");
   });
 });
+
+describe("meetings router: legal hold", () => {
+  it("refuses to delete a meeting or its audio, and keeps audio after transcription, while on hold", async () => {
+    let held = true;
+    const { a, collection } = app({ isOnHold: async () => held });
+    const id = await createMeeting(a);
+    expect((await put(a, id, 0, audio(0))).status).toBe(201);
+
+    const del = await request(a).delete(`/api/meetings/${id}`);
+    expect(del.status).toBe(423);
+    expect(del.body.code).toBe("LEGAL_HOLD");
+    expect((await request(a).delete(`/api/meetings/${id}/audio`)).status).toBe(423);
+
+    const t = await request(a).post(`/api/meetings/${id}/transcribe`).send({});
+    expect(t.status).toBe(200);
+    const rows = await collection<{ audio: string | null; status: string }>("meeting_chunks").all({ meetingId: id });
+    expect(rows[0].value.status).toBe("done");
+    expect(rows[0].value.audio).not.toBeNull(); // kept although keepAudio is false
+
+    held = false;
+    expect((await request(a).delete(`/api/meetings/${id}`)).status).toBe(204);
+  });
+
+  it("fails closed when the hold check itself errors", async () => {
+    const { a } = app({ isOnHold: async () => { throw new Error("db down"); }, log: () => undefined });
+    const id = await createMeeting(a);
+    expect((await request(a).delete(`/api/meetings/${id}`)).status).toBe(423);
+  });
+});
