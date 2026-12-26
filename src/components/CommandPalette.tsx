@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { Search, FileText, Trash2, Settings as SettingsIcon, Sparkles, Sun, Moon, CornerDownLeft, Layers, Keyboard, Upload } from "lucide-react";
-import { Kbd, Segmented, EmptyState } from "../ui";
+import { Kbd, Segmented, cn } from "../ui";
 import { Note, Workspace } from "../types";
 import type { NoteIndexes } from "../features/indexes/useNoteIndexes";
 import { searchNotes } from "../features/search/searchNotes";
@@ -72,7 +72,7 @@ function CommandPalette({
 
   const run = (fn?: () => void) => () => { fn?.(); onClose(); };
   const systemCommands = [
-    { id: "new-note", title: "New note", subtitle: "Create a blank note in this workspace", icon: FileText, action: run(onNewNote) },
+    { id: "new-note", title: "New note", subtitle: "Create a blank note in this workspace", icon: FileText, action: run(onNewNote), keys: ["Alt", "N"] },
     ...(onImportNotes ? [{ id: "import-notes", title: "Import notes", subtitle: "Markdown, Evernote, Notion or Apple Notes exports", icon: Upload, action: run(onImportNotes) }] : []),
     { id: "open-ai", title: "Open AI assistant", subtitle: "Summarize, rewrite or ask about your notes", icon: Sparkles, action: run(onOpenAi) },
     {
@@ -82,9 +82,9 @@ function CommandPalette({
       icon: theme === "light" ? Moon : Sun,
       action: run(() => setTheme(theme === "light" ? "dark" : "light")),
     },
-    { id: "open-settings", title: "Settings", subtitle: "Preferences, appearance, account and data", icon: SettingsIcon, action: run(onOpenSettings) },
+    { id: "open-settings", title: "Settings", subtitle: "Preferences, appearance, account and data", icon: SettingsIcon, action: run(onOpenSettings), keys: ["Alt", "S"] },
     ...(onOpenShortcuts ? [{ id: "shortcuts", title: "Keyboard shortcuts", subtitle: "Show every shortcut", icon: Keyboard, action: run(onOpenShortcuts) }] : []),
-    { id: "delete-note", title: "Move current note to trash", subtitle: "You can restore it from Trash", icon: Trash2, action: run(onDeleteNote) },
+    { id: "delete-note", title: "Move current note to trash", subtitle: "You can restore it from Trash", icon: Trash2, action: run(onDeleteNote), keys: ["Alt", "T"] },
   ];
 
   // Folders (current workspace). Accepts ids with names, or plain names for older callers.
@@ -123,8 +123,9 @@ function CommandPalette({
       id: `note-${note.id}`,
       noteId: note.id,
       snippet: undefined as Snippet | undefined,
-      title: `Open Note: ${note.title}`,
-      subtitle: `[${workspaceLabel}] • ${note.folder || "Uncategorized"}`,
+      title: note.title || "Untitled",
+      subtitle: `${workspaceLabel} · ${note.folder || "Uncategorized"}`,
+      keys: undefined as string[] | undefined,
       icon: FileText,
       action: () => {
         if (note.workspaceId !== activeWorkspaceId) {
@@ -141,7 +142,7 @@ function CommandPalette({
     };
   });
 
-  const otherCommands = [...systemCommands, ...folderCommands].map((c) => ({ ...c, noteId: undefined as string | undefined, snippet: undefined as Snippet | undefined }));
+  const otherCommands = [...systemCommands, ...folderCommands].map((c) => ({ ...c, noteId: undefined as string | undefined, snippet: undefined as Snippet | undefined, keys: ("keys" in c ? c.keys : undefined) as string[] | undefined }));
   const textFilter = (cmd: { title: string; subtitle: string }) => {
     if (!query) return true;
     const sQuery = query.toLowerCase();
@@ -203,8 +204,9 @@ function CommandPalette({
         aria-label="Command palette"
         className="flex h-[min(70dvh,480px)] w-full max-w-xl flex-col overflow-hidden rounded-t-xl border border-line bg-raised pb-[env(safe-area-inset-bottom)] text-fg shadow-pop sm:rounded-xl"
       >
-        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-4">
-          <Search size={16} className="text-fg-subtle" aria-hidden />
+        {/* Search and scope share one row. */}
+        <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line pl-3.5 pr-2">
+          <Search size={16} className="shrink-0 text-fg-subtle" aria-hidden />
           <input
             ref={inputRef}
             type="text"
@@ -212,19 +214,14 @@ function CommandPalette({
             aria-expanded="true"
             aria-controls="command-palette-list"
             aria-label="Search notes, folders and commands"
-            placeholder="Search notes, folders or commands..."
+            placeholder="Search or run a command..."
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
-            className="h-full w-full bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-subtle"
           />
-          <Kbd>Esc</Kbd>
-        </div>
-
-        <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-2">
-          <span className="text-[11px] font-medium text-fg-muted">Scope</span>
           <Segmented
             size="sm"
             value={searchScope}
@@ -232,14 +229,15 @@ function CommandPalette({
               setSearchScope(v);
               setSelectedIndex(0);
             }}
+            className="shrink-0"
             items={[
-              { id: "current", label: "Current workspace" },
-              { id: "all", label: "All workspaces" },
+              { id: "current", label: "This workspace" },
+              { id: "all", label: "All" },
             ]}
           />
         </div>
 
-        <div id="command-palette-list" role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div id="command-palette-list" role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto p-1">
           {filteredCommands.length > 0 ? (
             filteredCommands.map((cmd, index) => {
               const isSelected = index === selectedIndex;
@@ -249,7 +247,7 @@ function CommandPalette({
               return (
                 <React.Fragment key={cmd.id}>
                   {showHeader && (
-                    <div className="px-2.5 pb-1 pt-2 text-[11px] font-medium text-fg-subtle">{group}</div>
+                    <div role="presentation" className="px-2 pb-0.5 pt-2 text-[11px] font-medium text-fg-subtle first:pt-1">{group}</div>
                   )}
                   <button
                     role="option"
@@ -257,30 +255,35 @@ function CommandPalette({
                     ref={(el) => { if (isSelected && el) el.scrollIntoView({ block: "nearest" }); }}
                     onClick={cmd.action}
                     onMouseEnter={() => setSelectedIndex(index)}
-                    className={`flex min-h-10 w-full items-center gap-3 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors ${
-                      isSelected ? "bg-accent-soft" : "hover:bg-hover"
-                    }`}
+                    className={cn(
+                      "flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left outline-none transition-colors max-md:h-11",
+                      isSelected ? "bg-hover" : "hover:bg-hover",
+                    )}
                   >
-                    <Icon size={15} className={isSelected ? "shrink-0 text-accent" : "shrink-0 text-fg-muted"} aria-hidden />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium text-fg">{cmd.title}</span>
-                      <span className="block truncate text-[12px] text-fg-muted">{cmd.snippet ? <SnippetText snippet={cmd.snippet} /> : cmd.subtitle}</span>
+                    <Icon size={15} className={isSelected ? "shrink-0 text-accent" : "shrink-0 text-fg-subtle"} aria-hidden />
+                    <span className="min-w-0 flex flex-1 items-baseline gap-2">
+                      <span className="shrink-0 truncate text-[13px] text-fg max-w-[65%]">{cmd.title}</span>
+                      <span className="min-w-0 truncate text-[12px] text-fg-subtle">{cmd.snippet ? <SnippetText snippet={cmd.snippet} /> : cmd.subtitle}</span>
                     </span>
-                    {isSelected && <CornerDownLeft size={13} className="shrink-0 text-fg-subtle" aria-hidden />}
+                    {cmd.keys ? (
+                      <span className="flex shrink-0 items-center gap-0.5 max-sm:hidden" aria-label={`Shortcut ${cmd.keys.join("+")}`}>
+                        {cmd.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}
+                      </span>
+                    ) : isSelected ? (
+                      <CornerDownLeft size={13} className="shrink-0 text-fg-subtle" aria-hidden />
+                    ) : null}
                   </button>
                 </React.Fragment>
               );
             })
           ) : (
-            <EmptyState
-              icon={<Search size={18} />}
-              title="No results"
-              description={query ? `Nothing matches "${query}". Try another term or widen the scope.` : "No actions or documents found."}
-            />
+            <p className="px-3 py-6 text-center text-[13px] text-fg-muted">
+              {query ? <>No results for "{query}".{searchScope === "current" && " Try All workspaces."}</> : "No actions or documents found."}
+            </p>
           )}
         </div>
 
-        <div className="hidden shrink-0 items-center justify-between border-t border-line px-4 py-2 text-[11px] text-fg-muted sm:flex">
+        <div className="hidden h-8 shrink-0 items-center justify-between border-t border-line px-3 text-[11px] text-fg-subtle sm:flex">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd> Navigate</span>
             <span className="flex items-center gap-1"><Kbd>↵</Kbd> Select</span>

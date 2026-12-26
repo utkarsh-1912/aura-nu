@@ -109,31 +109,32 @@ export default function AuditSection() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="Audit log"
+        count={res.data ? total.toLocaleString() : undefined}
         description="Administrative and security events for this organisation, newest first."
-        action={canManage ? <Button size="sm" variant="secondary" leadingIcon={<Download size={14} />} onClick={() => setExportOpen(true)}>Export audit log</Button> : undefined}
       />
       {exportOpen && <ExportDialog open onClose={() => setExportOpen(false)} initialSeverity={severity} />}
 
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden />
-          <Input aria-label="Search this page" placeholder="Search action, actor or resource on this page" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8" />
+          <Input aria-label="Search this page" placeholder="Search this page" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8" />
         </div>
-        <Select aria-label="Severity" value={severity} onChange={(e) => { setSeverity(e.target.value as Severity | ""); setPage(1); }} className="sm:w-40">
+        <Select aria-label="Severity" value={severity} onChange={(e) => { setSeverity(e.target.value as Severity | ""); setPage(1); }} className="w-36">
           <option value="">All severities</option>
           <option value="info">Info</option>
           <option value="warning">Warning</option>
           <option value="critical">Critical</option>
         </Select>
+        {canManage && <Button variant="secondary" leadingIcon={<Download size={14} />} onClick={() => setExportOpen(true)} className="max-md:h-10">Export</Button>}
       </div>
 
       {res.error != null ? (
         <ErrorAlert error={res.error} onRetry={res.reload} />
       ) : (
-        <DataTable
+        <DataTable dense
           caption="Audit log"
           columns={columns}
           rows={rows}

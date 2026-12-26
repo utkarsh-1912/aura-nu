@@ -73,14 +73,14 @@ export default function ScimSection() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="SCIM provisioning"
         description="Bearer tokens your identity provider uses to create and deactivate members automatically."
         action={canManage && !unavailable && <Button variant="primary" leadingIcon={<Plus size={14} />} onClick={() => setCreateOpen(true)}>Create token</Button>}
       />
       <p className="text-[12px] text-fg-muted">
-        SCIM base URL: <span className="font-mono text-fg">{`${window.location.origin}/scim/v2`}</span>
+        Base URL <span className="select-all break-all font-mono text-fg">{`${window.location.origin}/scim/v2`}</span>
       </p>
 
       {unavailable ? (
@@ -88,7 +88,7 @@ export default function ScimSection() {
       ) : res.error != null ? (
         <ErrorAlert error={res.error} onRetry={res.reload} />
       ) : (
-        <DataTable
+        <DataTable dense
           caption="SCIM tokens"
           columns={columns}
           rows={res.data ?? []}

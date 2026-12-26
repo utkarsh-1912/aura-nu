@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Search, Trash2, UserPlus, Users } from "lucide-react";
-import { Avatar, Badge, Button, DataTable, Dialog, EmptyState, Field, IconButton, Input, Select, Sheet, Textarea } from "../../ui";
+import { Info, Search, Trash2, UserPlus, Users } from "lucide-react";
+import { Avatar, Badge, Button, DataTable, Dialog, EmptyState, Field, Input, Select, Sheet, Textarea } from "../../ui";
+import { MoreMenu } from "../org/PageBar";
 import type { Column } from "../../ui";
 import { ErrorAlert } from "../org/OrgShell";
 import {
@@ -100,7 +101,7 @@ export default function MembersSection({ openInvite = false }: { openInvite?: bo
               value={m.orgRole}
               disabled={pendingRole === m.id}
               onChange={(e) => void changeRole(m, e.target.value as OrgRole)}
-              className="w-40"
+              className="w-36"
             >
               {ASSIGNABLE_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
@@ -116,43 +117,44 @@ export default function MembersSection({ openInvite = false }: { openInvite?: bo
       header: "",
       align: "right",
       className: "w-12",
-      render: (m) =>
-        editable(m) && !isSelf(m) ? (
-          <IconButton
-            label={`Remove ${m.email}`}
-            size="sm"
-            className="hover:text-danger"
-            onClick={(e) => { e.stopPropagation(); setToRemove(m); }}
-          >
-            <Trash2 size={14} />
-          </IconButton>
-        ) : null,
+      render: (m) => (
+        <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <MoreMenu
+            label={`Actions for ${m.email}`}
+            items={[
+              { id: "details", label: "View details", icon: <Info size={13} />, onSelect: () => setDetail(m) },
+              ...(editable(m) && !isSelf(m) ? ["separator" as const, { id: "remove", label: "Remove from organisation", icon: <Trash2 size={13} />, danger: true, onSelect: () => setToRemove(m) }] : []),
+            ]}
+          />
+        </span>
+      ),
     },
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="Members"
+        count={members.data ? (rows.length === members.data.length ? members.data.length : `${rows.length} of ${members.data.length}`) : undefined}
         description="People in this organisation and their roles. Owners cannot be changed here."
-        action={canManage && <Button variant="primary" leadingIcon={<UserPlus size={14} />} onClick={() => setInviteOpen(true)}>Invite members</Button>}
       />
 
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" aria-hidden />
           <Input aria-label="Search members" placeholder="Search by name or email" value={query} onChange={(e) => setQuery(e.target.value)} className="pl-8" />
         </div>
-        <Select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as any)} className="sm:w-44">
+        <Select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as any)} className="w-40">
           <option value="all">All roles</option>
           {(["OrgOwner", ...ASSIGNABLE_ROLES] as OrgRole[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
         </Select>
+        {canManage && <Button variant="primary" leadingIcon={<UserPlus size={14} />} onClick={() => setInviteOpen(true)} className="max-md:h-10">Invite</Button>}
       </div>
 
       {members.error != null ? (
         <ErrorAlert error={members.error} onRetry={members.reload} />
       ) : (
-        <DataTable
+        <DataTable dense
           caption="Organisation members"
           columns={columns}
           rows={rows}
@@ -173,7 +175,6 @@ export default function MembersSection({ openInvite = false }: { openInvite?: bo
           }
         />
       )}
-      {members.data && <p className="text-[12px] text-fg-subtle">{rows.length} of {members.data.length} members</p>}
 
       <InviteSheet open={inviteOpen} onClose={() => setInviteOpen(false)} existing={members.data ?? []} />
 

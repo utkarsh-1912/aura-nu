@@ -55,7 +55,7 @@ export default function GraphView({ notes, onOpenNote, initialCenterId, maxNodes
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row">
       <div className="relative flex min-h-[320px] flex-1 flex-col border-b border-line md:border-b-0 md:border-r">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
+        <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-line px-2 py-1 sm:px-3">
           <Segmented<Mode> size="sm" value={mode} onChange={(m) => { if (m === "local" && !centerId) setCenterId(listed[0]?.id ?? null); setMode(m); }}
             items={[{ id: "all", label: "All notes" }, { id: "local", label: "Local graph" }]} />
           {mode === "local" && (
@@ -82,7 +82,7 @@ export default function GraphView({ notes, onOpenNote, initialCenterId, maxNodes
           </div>
         </div>
         {full.truncated > 0 && mode === "all" && (
-          <Alert tone="info" className="m-3" title={`Showing the ${maxNodes} most-linked notes`}>
+          <Alert tone="info" className="m-2" title={`Showing the ${maxNodes} most-linked notes`}>
             {full.truncated} more notes are left out to keep the graph responsive. Search or use the local graph to explore them.
           </Alert>
         )}
@@ -113,8 +113,8 @@ export default function GraphView({ notes, onOpenNote, initialCenterId, maxNodes
         </div>
       </div>
 
-      <aside aria-label="Notes in the graph" className="flex max-h-[50vh] w-full shrink-0 flex-col md:max-h-none md:w-80">
-        <div className="space-y-2 border-b border-line p-3">
+      <aside aria-label="Notes in the graph" className="flex max-h-[50vh] w-full shrink-0 flex-col md:max-h-none md:w-72">
+        <div className="space-y-1.5 border-b border-line p-2">
           <label className="relative block">
             <span className="sr-only">Search notes in the graph</span>
             <Search size={13} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-fg-subtle" />

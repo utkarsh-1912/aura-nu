@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createLocalProvider, detectLocalRuntimes, firstAvailable, type RuntimeStatus } from "../../ai/adapters/localRuntime";
 import { LocalAsk, createLocalRouter, resolveClientRoute, runLocalQuickAction, type ClientRoute, type QuickActionId } from "../../ai/localClient";
-import type { AiPolicy, Sensitivity } from "../../ai/types";
+import type { AiPolicy, ChatMessage, Sensitivity } from "../../ai/types";
 import { loadDeviceSettings } from "./modelManager";
 
 export interface LocalAi {
@@ -15,6 +15,8 @@ export interface LocalAi {
   route: (sensitivity?: Sensitivity) => ClientRoute;
   runQuickAction: (action: QuickActionId, content: string, opts?: { language?: string; signal?: AbortSignal; sensitivity?: Sensitivity }) => ReturnType<typeof runLocalQuickAction>;
   createAsk: () => LocalAsk;
+  /** Free-form chat on this device (AI panel chat under the local-only policy or for a locked note). */
+  chat: (messages: ChatMessage[], opts?: { signal?: AbortSignal }) => Promise<{ text: string; model: string }>;
   redetect: () => void;
 }
 
@@ -57,5 +59,11 @@ export function useLocalAi(policy: AiPolicy | undefined, opts: { fetchImpl?: typ
     return new LocalAsk(router, { chatModel: settings.defaults["quick-actions"] ?? settings.defaults["agent-brain"], embedModel: settings.defaults.embedding });
   }, [router, settings]);
 
-  return { runtime, detecting, route, runQuickAction, createAsk, redetect: () => setTick((t) => t + 1) };
+  const chat = useCallback<LocalAi["chat"]>(async (messages, o = {}) => {
+    if (!router) throw new Error("No local runtime is available.");
+    const r = await router.chat({ messages, model: settings.defaults["agent-brain"] ?? settings.defaults["quick-actions"], signal: o.signal });
+    return { text: r.text, model: r.model };
+  }, [router, settings]);
+
+  return { runtime, detecting, route, runQuickAction, createAsk, chat, redetect: () => setTick((t) => t + 1) };
 }

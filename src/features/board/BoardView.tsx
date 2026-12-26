@@ -1,10 +1,11 @@
 /**
- * Board home: header (workspace name, Share, board/list toggle, more menu), greeting, omnibox
- * ("Search notes or ask AI") and one section per real folder with a card grid.
+ * Board home: one compact header row (title, greeting, view toggle, a menu holding Invite and the
+ * page actions), a slim omnibox ("Search notes or ask AI") and one section per real folder with a
+ * card grid. Header and content share one max-width column so everything lines up.
  * Lazy-loaded from WorkspacePage via components/shell/lazyPanels.
  */
 import React, { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FolderPlus, LayoutGrid, Columns2, MoreHorizontal, Plus, Search, Sparkles, X } from "lucide-react";
+import { FolderPlus, LayoutGrid, Columns2, MoreHorizontal, Plus, Search, Sparkles, UserPlus, X } from "lucide-react";
 import { Button, Dialog, EmptyState, IconButton, Menu, Segmented, Select, Skeleton } from "../../ui";
 import type { MenuEntry } from "../../ui";
 import type { Folder, Note } from "../../types";
@@ -45,6 +46,7 @@ export interface BoardViewProps {
   hideViewToggle?: boolean;
   /** Replaces the built-in board/list toggle (e.g. a Board/Table/Calendar/List switcher). */
   viewToggle?: React.ReactNode;
+  /** Board-level share / invite; shown as the first entry of the header menu. */
   onShare: () => void;
   shareLabel?: string;
   moreItems: MenuEntry[];
@@ -87,8 +89,8 @@ function useMinute(): number {
 /** Ring icon in the folder colour: dashed when the section is empty. */
 function StatusRing({ tint, empty }: { tint: string; empty: boolean }) {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden className="shrink-0">
-      <circle cx="8" cy="8" r="6.25" fill="none" stroke={tint} strokeWidth="1.5" strokeDasharray={empty ? "2.2 2.2" : undefined} />
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="shrink-0">
+      <circle cx="8" cy="8" r="6.25" fill="none" stroke={tint} strokeWidth="1.75" strokeDasharray={empty ? "2.2 2.2" : undefined} />
     </svg>
   );
 }
@@ -163,7 +165,7 @@ function CardGrid({
     <div ref={hostRef} style={{ position: "relative", height: Math.max(0, rows * rowH - CARD_GAP) }}>
       <div style={{ ...gridStyle, position: "absolute", left: 0, right: 0, top: range.start * rowH }}>
         {slice.map((n) => (
-          <NoteCard key={n.id} note={n} tint={tint} now={now} actions={actions} />
+          <NoteCard key={n.id} note={n} tint={tint} now={now} actions={actions} fixed />
         ))}
       </div>
     </div>
@@ -261,7 +263,7 @@ export default function BoardView(props: BoardViewProps) {
   if (loading) {
     body = (
       <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }} role="status" aria-busy="true" aria-label="Loading notes">
-        {Array.from({ length: cols * 2 }, (_, i) => <Skeleton key={i} className="h-[290px] rounded-xl" />)}
+        {Array.from({ length: cols * 2 }, (_, i) => <Skeleton key={i} className="h-36 rounded-lg" />)}
       </div>
     );
   } else if (folders.length === 0 && scopeNotes.length === 0) {
@@ -297,14 +299,19 @@ export default function BoardView(props: BoardViewProps) {
       const tint = folderTint(s.color);
       const folderId = s.folderId;
       return (
-        <section key={folderId ?? "__other"} aria-label={s.title} className="mb-7">
-          <header className="mb-3 flex h-9 items-center gap-2.5 border-b border-line">
+        <section key={folderId ?? "__other"} aria-label={s.title} className="mb-6 last:mb-0">
+          <header className="group/sec mb-2 flex h-8 items-center gap-2">
             <StatusRing tint={tint} empty={s.notes.length === 0} />
-            <h2 className="min-w-0 truncate text-[15px] font-medium text-fg">{s.title}</h2>
-            <span className="text-[12px] text-fg-subtle">{s.notes.length}</span>
+            <h2 className="min-w-0 truncate text-[13.5px] font-medium text-fg">{s.title}</h2>
+            <span className="text-[12px] tabular-nums text-fg-subtle">{s.notes.length}</span>
             <span className="flex-1" />
             {folderId && (
-              <IconButton label={`New note in ${s.title}`} size="sm" onClick={() => onNewNote(folderId)}>
+              <IconButton
+                label={`New note in ${s.title}`}
+                size="sm"
+                onClick={() => onNewNote(folderId)}
+                className="opacity-60 group-hover/sec:opacity-100 focus-visible:opacity-100 max-md:!h-10 max-md:!w-10 max-md:opacity-100"
+              >
                 <Plus size={15} />
               </IconButton>
             )}
@@ -323,41 +330,50 @@ export default function BoardView(props: BoardViewProps) {
     });
   }
 
+  // Invite / share joins the page actions in one menu so the header holds only the essentials.
+  const headerItems: MenuEntry[] = [
+    { id: "board-share", label: shareLabel === "Invite" ? "Invite people" : shareLabel, icon: <UserPlus size={14} />, onSelect: onShare },
+    ...(moreItems.length > 0 ? (["separator", ...moreItems] as MenuEntry[]) : []),
+  ];
+
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col bg-panel">
-      <header className="flex h-14 shrink-0 items-center gap-2 px-5">
-        <h1 className="min-w-0 flex-1 truncate text-[18px] font-semibold text-fg">{title}</h1>
-        <Button variant="ghost" size="sm" onClick={onShare}>{shareLabel}</Button>
-        {!hideViewToggle && viewToggle}
-        {!hideViewToggle && !viewToggle && (
-          <Segmented<BoardViewMode>
-            value={view}
-            onChange={onChangeView}
-            items={[
-              { id: "board", label: "Board", icon: <LayoutGrid size={14} aria-hidden /> },
-              { id: "list", label: "List", icon: <Columns2 size={14} aria-hidden /> },
-            ]}
-          />
-        )}
-        {moreItems.length > 0 && (
+      <header className="shrink-0 px-5 max-md:px-3">
+        <div className="mx-auto flex h-12 w-full max-w-[1280px] items-center gap-2">
+          <h1 className="min-w-0 shrink truncate text-[16px] font-semibold text-fg">{title}</h1>
+          {scope === "Dashboard" && (
+            <span className="hidden min-w-0 truncate text-[13px] text-fg-subtle sm:block">{greeting(greetingName)}</span>
+          )}
+          <span className="flex-1" />
+          {!hideViewToggle && viewToggle}
+          {!hideViewToggle && !viewToggle && (
+            <Segmented<BoardViewMode>
+              size="sm"
+              value={view}
+              onChange={onChangeView}
+              items={[
+                { id: "board", label: "Board", icon: <LayoutGrid size={13} aria-hidden /> },
+                { id: "list", label: "List", icon: <Columns2 size={13} aria-hidden /> },
+              ]}
+            />
+          )}
           <Menu
             align="end"
-            items={moreItems}
+            items={headerItems}
             trigger={({ toggle, props: p }) => (
-              <IconButton {...p} label="More options" onClick={toggle}>
+              <IconButton {...p} label="More options" size="sm" onClick={toggle} className="max-md:!h-10 max-md:!w-10">
                 <MoreHorizontal size={16} />
               </IconButton>
             )}
           />
-        )}
+        </div>
       </header>
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-8 max-md:px-3">
         <div ref={contentRef} className="mx-auto w-full max-w-[1280px]">
-          <p className="mt-1 text-[13.5px] text-fg-muted">{greeting(greetingName)}</p>
-          <div className="mb-6 mt-3">
-            <div className="flex h-12 items-center gap-2 rounded-xl border border-line bg-surface pl-4 pr-1.5 shadow-soft transition-colors focus-within:border-line-strong">
-              <Search size={16} className="shrink-0 text-fg-subtle" aria-hidden />
+          <div className="mb-4 mt-1">
+            <div className="flex h-10 items-center gap-2 rounded-lg border border-line bg-surface pl-3 pr-1 transition-colors focus-within:border-line-strong max-md:h-11">
+              <Search size={15} className="shrink-0 text-fg-subtle" aria-hidden />
               <input
                 ref={inputRef}
                 type="search"
@@ -367,10 +383,10 @@ export default function BoardView(props: BoardViewProps) {
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
                   if (e.key === "Escape" && query) { e.preventDefault(); setQuery(""); }
                 }}
-                placeholder="Search notes or ask AI"
+                placeholder="Search notes, or start with ? to ask AI"
                 aria-label="Search notes or ask AI"
-                aria-describedby={hint ? "board-omnibox-hint" : undefined}
-                className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-fg-subtle [&::-webkit-search-cancel-button]:hidden"
+                aria-describedby="board-omnibox-hint"
+                className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-subtle [&::-webkit-search-cancel-button]:hidden"
               />
               {query && (
                 <IconButton label="Clear search" size="sm" onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
@@ -379,16 +395,19 @@ export default function BoardView(props: BoardViewProps) {
               )}
               <IconButton
                 label={query.trim() ? "Ask AI about this" : "Open AI assistant"}
+                size="sm"
+                className="max-md:!h-9 max-md:!w-9"
                 onClick={() => {
                   const t = query.trim().replace(/^\?+/, "").trim();
                   onAskAi(t);
                   setQuery("");
                 }}
               >
-                <Sparkles size={16} />
+                <Sparkles size={15} />
               </IconButton>
             </div>
-            <p id="board-omnibox-hint" aria-live="polite" className="mt-1.5 min-h-[16px] px-1 text-[12px] text-fg-subtle">
+            {/* Always mounted so screen readers hear updates; takes no space while empty. */}
+            <p id="board-omnibox-hint" aria-live="polite" className={hint ? "mt-1 px-1 text-[12px] text-fg-subtle" : "sr-only"}>
               {hint || "Type to filter notes. Start with ? to ask AI."}
             </p>
           </div>

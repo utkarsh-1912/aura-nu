@@ -40,15 +40,43 @@ export function describeSync(s: SyncState): { label: string; tone: "ok" | "busy"
   return { label: "Synced", tone: "ok", detail: "All changes are saved to the cloud." };
 }
 
-/** Compact sync indicator for navigation surfaces (uses nav tokens so Aura modes recolor it). */
-export default function SyncStatusIndicator({ state, collapsed }: { state: SyncState; collapsed?: boolean }) {
+/**
+ * Compact sync indicator for navigation surfaces (uses nav tokens so Aura modes recolor it).
+ * `collapsed`: dot only, full width (icon rail). `iconOnly`: a square icon button that sits beside
+ * the account row; the label stays available as its accessible name and tooltip.
+ */
+export default function SyncStatusIndicator({ state, collapsed, iconOnly }: { state: SyncState; collapsed?: boolean; iconOnly?: boolean }) {
   const d = describeSync(state);
   const icon =
-    d.tone === "ok" ? <Check size={12} aria-hidden /> :
-    d.tone === "busy" ? <RefreshCw size={12} className="motion-safe:animate-spin" aria-hidden /> :
-    d.tone === "warn" ? <CloudOff size={12} aria-hidden /> :
-    <AlertTriangle size={12} aria-hidden />;
+    d.tone === "ok" ? <Check size={iconOnly ? 14 : 12} aria-hidden /> :
+    d.tone === "busy" ? <RefreshCw size={iconOnly ? 14 : 12} className="motion-safe:animate-spin" aria-hidden /> :
+    d.tone === "warn" ? <CloudOff size={iconOnly ? 14 : 12} aria-hidden /> :
+    <AlertTriangle size={iconOnly ? 14 : 12} aria-hidden />;
   const dot = d.tone === "ok" ? "bg-success" : d.tone === "busy" ? "bg-accent" : d.tone === "warn" ? "bg-warning" : "bg-danger";
+  if (iconOnly) {
+    const tint = d.tone === "ok" ? "text-nav-muted" : d.tone === "busy" ? "text-accent" : d.tone === "warn" ? "text-warning" : "text-danger";
+    return (
+      <button
+        type="button"
+        role="status"
+        aria-live="polite"
+        title={`${d.label}. ${d.detail}`}
+        aria-label={`${d.label}. ${d.detail}`}
+        onClick={state.onRetry}
+        className={cn(
+          "relative flex h-8 w-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-nav-hover hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10 max-md:w-10",
+          tint,
+        )}
+      >
+        {icon}
+        {state.pending > 0 && d.tone !== "ok" && (
+          <span className="absolute right-0.5 top-0.5 min-w-[14px] rounded-full bg-nav px-0.5 text-center text-[9px] font-semibold leading-[14px] tabular-nums text-nav-fg ring-1 ring-nav-line">
+            {state.pending > 99 ? "99+" : state.pending}
+          </span>
+        )}
+      </button>
+    );
+  }
   return (
     <button
       type="button"

@@ -73,22 +73,26 @@ export default function LegalHoldSection() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="Legal hold"
-        description="Preserve a member's data, or the whole organisation's, for litigation or investigation. Held data is skipped by retention and cannot be permanently deleted."
-        action={canManage ? <Button variant="primary" size="sm" leadingIcon={<Gavel size={14} />} onClick={() => setOpen(true)}>Place hold</Button> : undefined}
+        description="Preserve a member's or the whole organisation's data. Held data is skipped by retention and cannot be permanently deleted."
+        action={
+          <>
+            <Checkbox label="Show released" checked={showReleased} onChange={setShowReleased} />
+            {canManage && <Button variant="primary" size="sm" leadingIcon={<Gavel size={14} />} onClick={() => setOpen(true)} className="max-md:h-10">Place hold</Button>}
+          </>
+        }
       />
       {activeOrgHold && (
         <Alert tone="warning" title="Organisation-wide hold active">
           No member can permanently delete notes and no retention runs for this organisation until it is released.
         </Alert>
       )}
-      <Checkbox label="Show released holds" checked={showReleased} onChange={setShowReleased} />
       {res.error != null ? (
         <ErrorAlert error={res.error} onRetry={res.reload} />
       ) : (
-        <DataTable
+        <DataTable dense
           caption="Legal holds"
           columns={columns}
           rows={holds}

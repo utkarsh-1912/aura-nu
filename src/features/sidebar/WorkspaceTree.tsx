@@ -12,7 +12,7 @@ import type { Folder, Workspace } from "../../types";
 import { isFocusable, treeKeyAction, type TreeRow } from "./tree";
 import { NAV_IDLE, NAV_ROW, NAV_SELECTED, WorkspaceGlyph } from "./parts";
 
-const INDENT = 20;
+const INDENT = 16;
 
 export interface WorkspaceTreeProps {
   rows: TreeRow[];
@@ -101,18 +101,18 @@ function WorkspaceTree(p: WorkspaceTreeProps) {
   return (
     <div ref={ref} role="tree" aria-label="Workspaces" onKeyDown={onKeyDown} className="flex flex-col gap-px">
       {rows.map((row) => {
-        const pad = { paddingLeft: 6 + (row.level - 1) * INDENT };
+        const pad = { paddingLeft: 4 + (row.level - 1) * INDENT };
 
         if (row.kind === "draft") {
           return (
-            <div key={row.key} style={{ paddingLeft: 6 + (row.level - 1) * INDENT }} className="py-0.5 pr-1">
+            <div key={row.key} style={pad} className="py-0.5 pr-1">
               {p.renderDraft(row.parentFolderId)}
             </div>
           );
         }
         if (row.kind === "empty") {
           return (
-            <div key={row.key} style={pad} className="flex h-9 items-center gap-1 pr-2 text-[13px] text-nav-muted">
+            <div key={row.key} style={pad} className="flex h-[30px] items-center gap-1 pr-2 text-[12.5px] text-nav-muted max-md:h-10">
               <span className="truncate pl-[22px]">No folders yet.</span>
               <button
                 type="button"
@@ -211,9 +211,9 @@ function WorkspaceTree(p: WorkspaceTreeProps) {
                   e.stopPropagation();
                   p.onFolderActions(f.id, { x: e.clientX, y: e.clientY });
                 }}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-nav-muted outline-none hover:bg-nav-active hover:text-nav-fg md:opacity-0 md:group-hover:opacity-100"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-nav-muted outline-none hover:bg-nav-active hover:text-nav-fg max-md:h-9 max-md:w-9 md:opacity-0 md:group-hover:opacity-100"
               >
-                <MoreHorizontal size={16} />
+                <MoreHorizontal size={15} />
               </button>
             </div>
           );
@@ -240,7 +240,7 @@ function WorkspaceTree(p: WorkspaceTreeProps) {
                   tabIndex={-1}
                   aria-label={`New folder in ${w.name}`}
                   onClick={p.onNewFolder}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-nav-muted outline-none hover:bg-nav-active hover:text-nav-fg"
+                  className="flex h-6 w-6 items-center justify-center rounded text-nav-muted outline-none hover:bg-nav-active hover:text-nav-fg max-md:h-9 max-md:w-9"
                 >
                   <Plus size={16} />
                 </button>
@@ -255,7 +255,7 @@ function WorkspaceTree(p: WorkspaceTreeProps) {
                     tabIndex={-1}
                     aria-label={`Workspace actions for ${w.name}`}
                     {...props}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-nav-muted outline-none hover:bg-nav-active hover:text-nav-fg"
+                    className="flex h-6 w-6 items-center justify-center rounded text-nav-muted outline-none hover:bg-nav-active hover:text-nav-fg max-md:h-9 max-md:w-9"
                   >
                     <MoreHorizontal size={16} />
                   </button>

@@ -6,8 +6,8 @@
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
-import { IconButton, PageHeader, Skeleton } from "../ui";
+import { Skeleton } from "../ui";
+import { PageBar } from "../components/org/PageBar";
 import { useAuth } from "../features/auth/AuthProvider";
 import GraphView from "../features/graph/GraphView";
 import { readLocalNotes } from "../features/graph/localNotes";
@@ -34,14 +34,14 @@ export default function GraphPage() {
 
   return (
     <div className="flex h-dvh flex-col bg-surface text-fg">
-      <PageHeader
+      <PageBar
         title="Graph"
-        description="Notes and the [[links]] between them. Click a note to open it."
-        breadcrumbs={<IconButton label="Back to workspace" size="sm" onClick={() => navigate(back)}><ArrowLeft size={14} /></IconButton>}
+        back={back}
+        meta={<span className="max-sm:hidden">Notes and the [[links]] between them. Click a note to open it.</span>}
       />
       <main className="min-h-0 flex-1">
         {data === null ? (
-          <div className="space-y-2 p-6" aria-busy="true"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-64 w-full" /></div>
+          <div className="space-y-2 p-3" aria-busy="true"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-64 w-full" /></div>
         ) : (
           <GraphView key={wsId} notes={notes} initialCenterId={initialCenter} onOpenNote={(id) => navigate(`/w/${wsId || notes.find((n) => n.id === id)?.workspaceId || "ws-aura-core"}/note/${id}`)} />
         )}

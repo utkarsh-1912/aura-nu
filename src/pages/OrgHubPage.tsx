@@ -1,7 +1,8 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
-import { Bot, Layers, Shield, UserPlus, Users, Workflow, ChevronRight } from "lucide-react";
-import { Avatar, Badge, Button, DataTable, EmptyState, PageHeader, Panel, Progress, Skeleton, Stat } from "../ui";
+import { Activity, Bot, Layers, Shield, UserPlus, Users, Workflow, ChevronRight } from "lucide-react";
+import { Avatar, Badge, Button, DataTable, EmptyState, Panel, Progress, Skeleton } from "../ui";
+import { MoreMenu, StatStrip } from "../components/org/PageBar";
 import type { Column } from "../ui";
 import { TIER_LABELS } from "../lib/tierPermissions";
 import { ErrorAlert, InlineSkeleton, OrgGate, OrgTopBar } from "../components/org/OrgShell";
@@ -43,7 +44,7 @@ function OrgHub({ orgId, userEmail }: { orgId: string; userEmail: string }) {
     return (
       <div className="min-h-screen bg-surface text-fg">
         <OrgTopBar orgId={null} />
-        <main className="mx-auto max-w-xl px-4 py-12">
+        <main className="mx-auto max-w-xl px-3 py-6">
           <ErrorAlert error={org.error} />
           <div className="mt-4 flex justify-end">
             <Button onClick={() => navigate("/org/new", { replace: true })}>Go to my organisation</Button>
@@ -87,53 +88,48 @@ function OrgHub({ orgId, userEmail }: { orgId: string; userEmail: string }) {
   return (
     <div className="min-h-screen bg-surface text-fg">
       <OrgTopBar orgId={orgId} />
-      <PageHeader
-        title={org.data?.name ?? "Organisation"}
-        description={org.data ? [tier && `${TIER_LABELS[tier]} plan`, org.data.domain].filter(Boolean).join(" · ") : undefined}
-        actions={
-          <>
-            {isAdmin && (
-              <Button leadingIcon={<UserPlus size={14} />} onClick={() => navigate(`${base}/admin?section=members&invite=1`)}>
-                Invite members
-              </Button>
-            )}
-            <Button variant="primary" leadingIcon={<Shield size={14} />} onClick={() => navigate(`${base}/admin`)}>
-              Admin console
+      <main className="mx-auto flex max-w-6xl flex-col gap-4 px-3 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-[16px] font-semibold text-fg">{org.data?.name ?? "Organisation"}</h1>
+            {org.data && <p className="truncate text-[12px] text-fg-muted">{[tier && `${TIER_LABELS[tier]} plan`, org.data.domain].filter(Boolean).join(" · ")}</p>}
+          </div>
+          {isAdmin && (
+            <Button variant="primary" size="sm" leadingIcon={<UserPlus size={14} />} onClick={() => navigate(`${base}/admin?section=members&invite=1`)} className="max-md:h-10">
+              Invite members
             </Button>
-          </>
-        }
-      />
+          )}
+          <MoreMenu
+            label="Organisation actions"
+            items={[
+              { id: "admin", label: "Admin console", icon: <Shield size={13} />, onSelect: () => navigate(`${base}/admin`) },
+              ...(isAdmin ? [{ id: "audit", label: "Audit log", icon: <Activity size={13} />, onSelect: () => navigate(`${base}/admin?section=audit`) }] : []),
+            ]}
+          />
+        </div>
 
-      <main className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6">
         {org.error != null && <ErrorAlert error={org.error} onRetry={org.reload} />}
 
-        <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Members" value={memberCount ?? <InlineSkeleton className="h-5 w-10" />} />
-          <Stat label="Departments" value={deptCount ?? <InlineSkeleton className="h-5 w-10" />} />
-          <Stat label="Plan" value={tier ? TIER_LABELS[tier] : <InlineSkeleton className="h-5 w-20" />} />
-          <div className="rounded-lg border border-line bg-panel px-4 py-3">
-            <p className="text-[12px] text-fg-muted">AI actions this month</p>
-            {usage.data ? (
-              <>
-                <p className="mt-1 text-[20px] font-semibold tabular-nums tracking-tight text-fg">
-                  {used.toLocaleString()}
-                  <span className="text-[12px] font-normal text-fg-subtle"> / {formatLimit(limit ?? -1)}</span>
-                </p>
-                {limit !== undefined && limit > 0 && (
-                  <Progress className="mt-2" value={used} max={limit} label="AI actions used" tone={used / limit > 0.9 ? "danger" : used / limit > 0.75 ? "warning" : "accent"} />
-                )}
-              </>
-            ) : usage.error ? (
-              <p className="mt-1 text-[13px] text-fg-muted">Unavailable</p>
-            ) : (
-              <Skeleton className="mt-1 h-6 w-16" />
-            )}
-          </div>
-        </section>
+        <StatStrip
+          items={[
+            { label: "Members", value: memberCount ?? <InlineSkeleton className="h-4 w-10" /> },
+            { label: "Departments", value: deptCount ?? <InlineSkeleton className="h-4 w-10" /> },
+            { label: "Plan", value: tier ? TIER_LABELS[tier] : <InlineSkeleton className="h-4 w-20" /> },
+            {
+              label: "AI actions this month",
+              value: usage.data ? (
+                <>{used.toLocaleString()}<span className="text-[12px] font-normal text-fg-subtle"> / {formatLimit(limit ?? -1)}</span></>
+              ) : usage.error ? <span className="text-[13px] font-normal text-fg-muted">Unavailable</span> : <Skeleton className="h-5 w-16" />,
+              extra: usage.data && limit !== undefined && limit > 0
+                ? <Progress className="mt-1" value={used} max={limit} label="AI actions used" tone={used / limit > 0.9 ? "danger" : used / limit > 0.75 ? "warning" : "accent"} />
+                : undefined,
+            },
+          ]}
+        />
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-          <div className="flex flex-col gap-6 xl:col-span-8">
-            <section aria-labelledby="hub-members" className="space-y-3">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className="flex flex-col gap-4 xl:col-span-8">
+            <section aria-labelledby="hub-members" className="space-y-2">
               <SectionTitle id="hub-members" title="Members" onMore={() => navigate(`${base}/admin?section=members`)} moreLabel="Manage" />
               {members.error != null ? (
                 <ErrorAlert error={members.error} onRetry={members.reload} />
@@ -152,7 +148,7 @@ function OrgHub({ orgId, userEmail }: { orgId: string; userEmail: string }) {
               )}
             </section>
 
-            <section aria-labelledby="hub-depts" className="space-y-3">
+            <section aria-labelledby="hub-depts" className="space-y-2">
               <SectionTitle id="hub-depts" title="Departments" onMore={() => navigate(`${base}/admin?section=departments`)} moreLabel="Manage" />
               {departments.error != null ? (
                 <ErrorAlert error={departments.error} onRetry={departments.reload} />
@@ -169,16 +165,16 @@ function OrgHub({ orgId, userEmail }: { orgId: string; userEmail: string }) {
             </section>
           </div>
 
-          <aside className="flex flex-col gap-6 xl:col-span-4">
-            <section aria-labelledby="hub-tools" className="space-y-3">
-              <h2 id="hub-tools" className="text-[14px] font-semibold text-fg">Automation</h2>
+          <aside className="flex flex-col gap-4 xl:col-span-4">
+            <section aria-labelledby="hub-tools" className="space-y-2">
+              <h2 id="hub-tools" className="flex h-7 items-center text-[13px] font-semibold text-fg">Automation</h2>
               <Panel className="divide-y divide-line">
                 <ToolLink icon={<Bot size={16} />} title="Agent Studio" description="Configure agents, autonomy and approvals." onClick={() => navigate(`${base}/agents`)} />
                 <ToolLink icon={<Workflow size={16} />} title="Workflow Studio" description="Build and test automated workflows." onClick={() => navigate(`${base}/workflows`)} />
               </Panel>
             </section>
 
-            <section aria-labelledby="hub-activity" className="space-y-3">
+            <section aria-labelledby="hub-activity" className="space-y-2">
               <SectionTitle id="hub-activity" title="Recent activity" onMore={isAdmin ? () => navigate(`${base}/admin?section=audit`) : undefined} moreLabel="Audit log" />
               <ActivityList state={activity} />
             </section>
@@ -191,8 +187,8 @@ function OrgHub({ orgId, userEmail }: { orgId: string; userEmail: string }) {
 
 function SectionTitle({ id, title, onMore, moreLabel }: { id: string; title: string; onMore?: () => void; moreLabel: string }) {
   return (
-    <div className="flex items-center justify-between">
-      <h2 id={id} className="text-[14px] font-semibold text-fg">{title}</h2>
+    <div className="flex h-7 items-center justify-between">
+      <h2 id={id} className="text-[13px] font-semibold text-fg">{title}</h2>
       {onMore && <Button size="sm" variant="ghost" trailingIcon={<ChevronRight size={14} />} onClick={onMore}>{moreLabel}</Button>}
     </div>
   );
@@ -203,9 +199,9 @@ function ToolLink({ icon, title, description, onClick }: { icon: React.ReactNode
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors first:rounded-t-lg last:rounded-b-lg hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+      className="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors first:rounded-t-lg last:rounded-b-lg hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
     >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-hover text-fg-muted" aria-hidden>{icon}</span>
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-hover text-fg-muted" aria-hidden>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] font-medium text-fg">{title}</span>
         <span className="block truncate text-[12px] text-fg-muted">{description}</span>
@@ -217,23 +213,23 @@ function ToolLink({ icon, title, description, onClick }: { icon: React.ReactNode
 
 function ActivityList({ state }: { state: { data?: { logs: AuditLog[] }; error: unknown; loading: boolean; reload: () => Promise<void> } }) {
   if (state.error instanceof ApiError && state.error.status === 403) {
-    return <Panel className="px-4 py-3 text-[13px] text-fg-muted">The audit trail is visible to owners and admins.</Panel>;
+    return <Panel className="px-3 py-2 text-[13px] text-fg-muted">The audit trail is visible to owners and admins.</Panel>;
   }
   if (state.error != null) return <ErrorAlert error={state.error} onRetry={state.reload} />;
   if (state.loading) {
     return (
-      <Panel className="space-y-3 p-4" aria-busy="true">
+      <Panel className="space-y-2 p-3" aria-busy="true">
         {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
       </Panel>
     );
   }
   const logs = state.data?.logs ?? [];
-  if (logs.length === 0) return <Panel><EmptyState title="No activity yet" description="Admin actions such as invites and policy changes appear here." /></Panel>;
+  if (logs.length === 0) return <Panel><EmptyState className="py-6" title="No activity yet" description="Admin actions such as invites and policy changes appear here." /></Panel>;
   return (
     <Panel>
       <ul className="divide-y divide-line">
         {logs.map((l) => (
-          <li key={l.id} className="flex items-start gap-3 px-4 py-2.5">
+          <li key={l.id} className="flex items-start gap-2.5 px-3 py-2">
             <Avatar name={l.userEmail} size={22} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-[13px] text-fg">

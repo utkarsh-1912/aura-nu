@@ -2060,8 +2060,8 @@ export default function WorkspacePage({
   };
   const altViewEl = (scope: string) => (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col bg-panel">
-      <header className="flex h-14 shrink-0 items-center gap-2 px-5">
-        <h1 className="min-w-0 flex-1 truncate text-[18px] font-semibold text-fg">{scopeTitleOf(scope) || activeWorkspaceName}</h1>
+      <header className="flex h-12 shrink-0 items-center gap-2 px-5">
+        <h1 className="min-w-0 flex-1 truncate text-[16px] font-semibold text-fg">{scopeTitleOf(scope) || activeWorkspaceName}</h1>
         {viewSwitcher}
       </header>
       <div className="min-h-0 flex-1 overflow-hidden px-3 pb-3">

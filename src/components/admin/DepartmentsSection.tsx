@@ -31,7 +31,7 @@ export default function DepartmentsSection() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="Departments"
         description="Group members for ownership and reporting."
@@ -49,7 +49,7 @@ export default function DepartmentsSection() {
       {departments.error != null ? (
         <ErrorAlert error={departments.error} onRetry={departments.reload} />
       ) : (
-        <DataTable
+        <DataTable dense
           caption="Departments"
           columns={columns}
           rows={departments.data ?? []}

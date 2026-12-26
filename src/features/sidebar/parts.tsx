@@ -7,9 +7,9 @@ import { ChevronRight } from "lucide-react";
 import { Tooltip, cn } from "../../ui";
 import { workspaceColor, workspaceInitial } from "./tree";
 
-/** Row geometry shared by every sidebar row: 36px (40px on touch), 14px text, 16px icons. */
+/** Row geometry shared by every sidebar row: 30px (40px on phones), 13.5px text, 16px icons, 8px inset. */
 export const NAV_ROW =
-  "group relative flex h-9 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent max-md:h-10";
+  "group relative flex h-[30px] w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13.5px] outline-none transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent max-md:h-10";
 export const NAV_IDLE = "text-nav-fg hover:bg-nav-hover";
 export const NAV_SELECTED = "bg-nav-selected text-nav-selected-fg";
 
@@ -30,13 +30,13 @@ export function SectionLabel({
   id?: string;
 }) {
   return (
-    <div className="flex h-8 items-center justify-between pl-2.5 pr-1 pt-1" id={id}>
+    <div className="flex h-7 items-center justify-between pl-2 pr-0.5" id={id}>
       {onToggle ? (
         <button
           type="button"
           onClick={onToggle}
           aria-expanded={open}
-          className="group/sl flex min-w-0 items-center gap-1 rounded text-[13px] text-nav-muted outline-none hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
+          className="group/sl flex min-w-0 items-center gap-1 rounded text-[12px] font-medium text-nav-muted outline-none hover:text-nav-fg focus-visible:outline-2 focus-visible:outline-accent"
         >
           <span className="truncate">{label}</span>
           <ChevronRight
@@ -49,7 +49,7 @@ export function SectionLabel({
           />
         </button>
       ) : (
-        <span className="truncate text-[13px] text-nav-muted">{label}</span>
+        <span className="truncate text-[12px] font-medium text-nav-muted">{label}</span>
       )}
       <span className="flex shrink-0 items-center gap-1">
         {count !== undefined && count > 0 && <span className="pr-1.5 text-[12px] tabular-nums text-nav-muted">{count}</span>}

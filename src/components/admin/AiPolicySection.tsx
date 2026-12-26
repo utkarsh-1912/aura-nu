@@ -38,12 +38,12 @@ export default function AiPolicySection() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader title="AI data policy" description="Controls where AI requests from this organisation may be processed." />
       {res.error != null && <ErrorAlert error={res.error} onRetry={res.reload} />}
       {res.loading && <Panel className="h-48 animate-pulse" aria-busy="true" />}
       {res.data && (
-        <Panel className="space-y-4 p-4">
+        <Panel className="space-y-3 p-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
             <span>Effective policy</span>
             <Badge tone="accent">{LABEL[res.data.effective]}</Badge>

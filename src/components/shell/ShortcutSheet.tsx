@@ -50,13 +50,13 @@ export const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: s
 export default function ShortcutSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="lg">
-      <div className="grid grid-cols-1 gap-x-8 gap-y-5 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2">
         {SHORTCUT_GROUPS.map((g) => (
           <section key={g.title} aria-label={g.title}>
             <h3 className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">{g.title}</h3>
             <ul className="flex flex-col">
               {g.items.map((it) => (
-                <li key={it.label} className="flex min-h-8 items-center justify-between gap-3 border-b border-line text-[13px] last:border-b-0">
+                <li key={it.label} className="flex h-8 items-center justify-between gap-3 border-b border-line text-[13px] last:border-b-0">
                   <span className="text-fg">{it.label}</span>
                   <span className="flex shrink-0 items-center gap-1">
                     {it.keys.map((k) => (

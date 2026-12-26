@@ -3,12 +3,14 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from "react"
 import {
   Sparkles, RefreshCw, ListTodo, FileText, Languages, Tags, FolderPlus, BookOpen, Bot, Play, ExternalLink, FolderTree,
   CheckSquare, ShieldAlert, History, PanelRightClose, PanelRight, ChevronDown, MessageSquare, Plus, Trash2, Search,
+  SquarePen, MoreHorizontal, ArrowLeft,
 } from "lucide-react";
 import { AskPanel } from "../features/ask";
 import { useLocalAi } from "../features/models/useLocalAi";
+import type { ChatMessage } from "../ai/types";
 import type { QuickActionId } from "../ai/localClient";
 import type { AiPolicy } from "../ai/types";
-import { Alert, Button, IconButton, Textarea, Badge, EmptyState, Menu, cn } from "../ui";
+import { Alert, Button, IconButton, Textarea, Badge, EmptyState, Menu, cn, type MenuEntry } from "../ui";
 import { SectionLabel, LoadingLines, RunStatusBadge, RunTimeline } from "./ai/parts";
 import { classifyAiFailure, describePolicy, invalidateAiUsage, useAiUsage, formatReset, type AiFailure } from "./ai/usage";
 import { AssistantAnswer, UserBubble, AnswerSkeleton } from "./ai/ChatThread";
@@ -177,6 +179,11 @@ export default function AiPanel({
   // Local-only policy (or a locked note) keeps quick actions on the user's own runtime; never falls back to the server.
   const AI_POLICIES: readonly AiPolicy[] = ["cloud-allowed", "self-host-only", "local-only"];
   const localAi = useLocalAi(AI_POLICIES.find((p) => p === usageData?.aiPolicy));
+  // Notes the on-device Ask may search (stable identity so its index is reused between questions).
+  const localAskNotes = useMemo(
+    () => notes.filter((n) => !activeWorkspaceId || n.workspaceId === activeWorkspaceId).map((n) => ({ id: n.id, title: n.title, content: n.content, isLocked: n.isLocked, isTrashed: n.isTrashed })),
+    [notes, activeWorkspaceId],
+  );
   const quotaExhausted = !!usageData && usageData.limits.aiActionsPerMonth >= 0 && usageData.usage.actions >= usageData.limits.aiActionsPerMonth;
   const chatEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -678,6 +685,18 @@ export default function AiPanel({
       if (failure.kind === "quota" || failure.kind === "policy") refreshUsage();
     };
     try {
+      // Local-only policy (or a locked note): the request stays on this device, or is refused with the reason.
+      const route = localAi.route(note?.isLocked ? "locked" : "normal");
+      if (route.target === "blocked") {
+        fail({ kind: "policy", title: "Blocked by your organization's AI policy", message: route.reason });
+        return;
+      }
+      if (route.target === "local") {
+        const out = await localAi.chat(buildChatMessages({ note: noteCtx, attachments: sentAttachments, history, prompt }) as ChatMessage[]);
+        if (!out.text.trim()) fail({ kind: "unavailable", title: "AI is unavailable", message: "The model on this device returned an empty answer. Try again." });
+        else appendTurns(convId, [{ id: makeTurnId(), sender: "ai", text: out.text, model: `${out.model} (this device)`, at: new Date().toISOString() }]);
+        return;
+      }
       if (!model) {
         const response = await apiFetch("/api/ai/action", {
           method: "POST",
@@ -873,32 +892,43 @@ export default function AiPanel({
     ...(onNavigateToAgentStudio ? [{ id: "studio", label: "Open Agent Studio", icon: <ExternalLink size={14} />, onSelect: onNavigateToAgentStudio }] : []),
   ];
 
+  const savedCurrent = convs.some((c) => c.id === currentId);
+  const headerMenu: MenuEntry[] = [
+    { id: "history", label: showHistory && view === "chat" ? "Hide chat history" : "Chat history", icon: <History size={14} />, onSelect: () => { setView("chat"); setShowHistory((s) => !(s && view === "chat")); } },
+    { id: "delete-chat", label: "Delete this chat", icon: <Trash2 size={14} />, danger: true, disabled: !savedCurrent || isLoading, onSelect: () => deleteConversation(currentId) },
+    ...(onNavigateToAgentStudio ? ["separator" as const, { id: "studio", label: "Open Agent Studio", icon: <ExternalLink size={14} />, onSelect: onNavigateToAgentStudio }] : []),
+  ];
+  const quickMore: MenuEntry[] = [
+    ...QUICK_ACTIONS.slice(3).map((qa) => ({ id: qa.id, label: qa.label, icon: qa.icon, onSelect: () => void runQuickAction(qa.id) })),
+    "separator" as const,
+    ...LANGUAGES.map((lang) => ({ id: `translate-${lang.toLowerCase()}`, label: `Translate to ${lang}`, icon: <Languages size={14} />, onSelect: () => void runQuickAction("translate", { language: lang }) })),
+  ];
+
   const lastTurnIsError = turns.length > 0 && turns[turns.length - 1].error;
   const streamingHere = streaming && streaming.convId === currentId ? streaming : null;
   const loadingHere = isLoading && !streamingHere?.text;
 
   return (
     <div id="ai-panel" className="flex h-full w-full flex-shrink-0 flex-col overflow-hidden bg-panel text-fg md:w-[380px] md:rounded-2xl md:border md:border-line md:shadow-panel">
-      {/* Top bar: view menu left; Clear chat, history and collapse right. */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-2.5">
-        <div className="flex min-w-0 items-center gap-1.5">
+      {/* Top bar: view menu left; New chat, a menu for the rest, and collapse right. */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line px-2">
+        <div className="flex min-w-0 items-center gap-1">
           <Menu
             items={[
-              { id: "chat", label: "Chat", icon: <MessageSquare size={14} />, onSelect: () => setView("chat") },
+              { id: "chat", label: "Chat", icon: <MessageSquare size={14} />, onSelect: () => { setView("chat"); setShowHistory(false); } },
               { id: "ask", label: "Ask your workspace", icon: <Search size={14} />, onSelect: () => setView("ask") },
               { id: "agents", label: "Agents", icon: <Bot size={14} />, onSelect: () => setView("agents") },
-              ...(onNavigateToAgentStudio ? ["separator" as const, { id: "studio", label: "Open Agent Studio", icon: <ExternalLink size={14} />, onSelect: onNavigateToAgentStudio }] : []),
             ]}
             trigger={({ props }) => (
               <button
                 {...props}
                 type="button"
                 aria-label={`Assistant view: ${VIEW_LABEL[view]}`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
+                className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
               >
-                <PanelRight size={16} aria-hidden />
-                <span className="text-fg">{VIEW_LABEL[view]}</span>
-                <ChevronDown size={12} aria-hidden />
+                <PanelRight size={15} aria-hidden className="shrink-0" />
+                <span className="truncate text-fg">{view === "chat" && showHistory ? "History" : VIEW_LABEL[view]}</span>
+                <ChevronDown size={12} aria-hidden className="shrink-0" />
               </button>
             )}
           />
@@ -908,28 +938,27 @@ export default function AiPanel({
             </Badge>
           )}
         </div>
-        <div className="flex items-center gap-1">
-          {view === "chat" && (
-            <button
-              type="button"
-              onClick={startNewChat}
-              disabled={turns.length === 0 || isLoading}
-              title="Start a new chat. This conversation stays in history."
-              className="inline-flex h-7 items-center rounded-full border border-line bg-panel px-2.5 text-[12px] font-medium text-fg-muted shadow-soft transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 disabled:pointer-events-none max-md:h-10"
-            >
-              Clear chat
-            </button>
-          )}
+        <div className="flex items-center gap-0.5">
           <IconButton
-            label={showHistory ? "Hide chat history" : "Show chat history"}
-            aria-pressed={showHistory}
-            variant={showHistory ? "subtle" : "ghost"}
-            onClick={() => { setView("chat"); setShowHistory((s) => !s); }}
+            size="sm"
+            label="New chat"
+            title="New chat. This conversation stays in history."
+            onClick={startNewChat}
+            disabled={view === "chat" && !showHistory && (turns.length === 0 || isLoading)}
             className="max-md:!h-10 max-md:!w-10"
           >
-            <History size={15} />
+            <SquarePen size={15} />
           </IconButton>
-          <IconButton id="ai-panel-close-btn" label="Close AI panel" onClick={onClose} className="max-md:!h-10 max-md:!w-10">
+          <Menu
+            align="end"
+            items={headerMenu}
+            trigger={({ props }) => (
+              <IconButton {...props} size="sm" label="More assistant options" className="max-md:!h-10 max-md:!w-10">
+                <MoreHorizontal size={16} />
+              </IconButton>
+            )}
+          />
+          <IconButton id="ai-panel-close-btn" size="sm" label="Close AI panel" onClick={onClose} className="max-md:!h-10 max-md:!w-10">
             <PanelRightClose size={16} />
           </IconButton>
         </div>
@@ -942,10 +971,11 @@ export default function AiPanel({
           scope={activeWorkspaceId ? { workspaceIds: [activeWorkspaceId] } : undefined}
           onOpenCitation={(src) => onSelectNote?.(src.noteId)}
           onSaveAsNote={onCreateDoc ? ({ title, content }) => onCreateDoc(title, content) : undefined}
+          local={{ route: () => localAi.route("normal"), createAsk: localAi.createAsk, notes: localAskNotes }}
         />
       ) : (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex-1 space-y-5 overflow-y-auto px-4 py-3">
+        <div className="flex-1 space-y-4 overflow-y-auto px-3 py-3">
           {quotaExhausted && usageData && (
             <Alert tone="danger" title="Monthly AI quota reached">
               {`All ${usageData.limits.aiActionsPerMonth.toLocaleString()} AI actions for this month are used.`}
@@ -953,14 +983,20 @@ export default function AiPanel({
             </Alert>
           )}
           {usageData?.aiPolicy && usageData.aiPolicy !== "cloud-allowed" && policy && (
-            <Alert tone="info" title={`AI policy: ${policy.label}`}>{policy.detail}</Alert>
+            <p role="status" className="flex items-start gap-1.5 rounded-md bg-hover px-2 py-1.5 text-[12px] leading-snug text-fg-muted">
+              <ShieldAlert size={13} className="mt-px shrink-0 text-warning" aria-hidden />
+              <span><span className="font-medium text-fg">AI policy: {policy.label}.</span> {policy.detail}</span>
+            </p>
           )}
 
           {view === "chat" && showHistory && (
             <section className="space-y-2" aria-label="Chat history">
-              <SectionLabel right={<button type="button" onClick={startNewChat} className="inline-flex items-center gap-1 text-[12px] font-medium text-accent hover:underline"><Plus size={12} /> New chat</button>}>
-                History
-              </SectionLabel>
+              <div className="flex items-center justify-between">
+                <button type="button" onClick={() => setShowHistory(false)} className="-ml-1 inline-flex h-7 items-center gap-1 rounded-md px-1 text-[12px] font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10">
+                  <ArrowLeft size={13} aria-hidden /> Back to chat
+                </button>
+                <button type="button" onClick={startNewChat} className="inline-flex h-7 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-accent hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"><Plus size={12} aria-hidden /> New chat</button>
+              </div>
               {convs.length === 0 ? (
                 <EmptyState icon={<History size={18} />} title="No saved conversations yet" description="Chats in this workspace are kept on this device." />
               ) : (
@@ -972,7 +1008,7 @@ export default function AiPanel({
                         onClick={() => { setCurrentId(c.id); setShowHistory(false); }}
                         aria-current={c.id === currentId || undefined}
                         className={cn(
-                          "flex min-h-10 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent",
+                          "flex min-h-9 min-w-0 flex-1 flex-col items-start rounded-md px-2 py-1 text-left max-md:min-h-11 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent",
                           c.id === currentId && "bg-accent-soft hover:bg-accent-soft",
                         )}
                       >
@@ -981,7 +1017,7 @@ export default function AiPanel({
                           {relativeTime(c.updatedAt)} · {c.turns.length} messages{c.noteTitle ? ` · ${c.noteTitle}` : ""}
                         </span>
                       </button>
-                      <IconButton size="sm" label={`Delete conversation ${c.title}`} onClick={() => deleteConversation(c.id)} className="opacity-60 group-hover:opacity-100 max-md:!h-10 max-md:!w-10">
+                      <IconButton size="sm" label={`Delete conversation ${c.title}`} onClick={() => deleteConversation(c.id)} className="md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 max-md:!h-10 max-md:!w-10">
                         <Trash2 size={13} />
                       </IconButton>
                     </li>
@@ -994,24 +1030,31 @@ export default function AiPanel({
 
           {view === "chat" && !showHistory && (
             turns.length === 0 && !isLoading ? (
-              <div className="flex min-h-[50%] flex-col justify-end gap-3 pb-2">
+              <div className="flex min-h-[50%] flex-col justify-end gap-2.5 pb-1">
                 <div>
-                  <p className="flex items-center gap-1.5 text-[13px] font-medium text-accent"><Sparkles size={13} aria-hidden /> Aura</p>
-                  <p className="mt-1 text-[14px] text-fg">{note ? <>Ask about <span className="font-medium">{note.title || "Untitled"}</span>, or attach other notes and files.</> : "Ask about your workspace. Attach notes or text files for context."}</p>
-                  <p className="mt-1 text-[12px] text-fg-muted">Type / for quick actions and agents.</p>
+                  <p className="text-[14px] font-medium text-fg">{note ? <>Ask about <span className="text-accent">{note.title || "Untitled"}</span></> : "Ask about your workspace"}</p>
+                  <p className="mt-0.5 text-[12px] text-fg-muted">{note ? "Or attach other notes and files with +." : "Attach notes or text files with + for context."} Type / for actions and agents.</p>
                 </div>
                 {note && (
-                  <div className="flex flex-wrap gap-1.5" aria-label="Quick actions">
-                    {QUICK_ACTIONS.slice(0, 5).map((qa) => (
+                  <div className="flex flex-wrap items-center gap-1" aria-label="Quick actions">
+                    {QUICK_ACTIONS.slice(0, 3).map((qa) => (
                       <Button key={qa.id} size="sm" variant="secondary" leadingIcon={qa.icon} className="!rounded-full max-md:!h-10" onClick={() => void runQuickAction(qa.id)}>
                         {qa.label}
                       </Button>
                     ))}
+                    <Menu
+                      items={quickMore}
+                      trigger={({ props }) => (
+                        <Button {...props} size="sm" variant="ghost" trailingIcon={<ChevronDown size={12} />} className="!rounded-full max-md:!h-10">
+                          More
+                        </Button>
+                      )}
+                    />
                   </div>
                 )}
               </div>
             ) : (
-              <div className="space-y-5" aria-live="polite">
+              <div className="space-y-4" aria-live="polite">
                 {turns.map((t, idx) =>
                   t.sender === "user" ? (
                     <UserBubble key={t.id} turn={t} notes={noteRefs} onOpenNote={onSelectNote} onCopy={() => copyToClipboard(t.text)} onEdit={() => editPrompt(t.text)} />
@@ -1051,7 +1094,7 @@ export default function AiPanel({
                     action={onNavigateToAgentStudio && <Button size="sm" onClick={onNavigateToAgentStudio}>Open Agent Studio</Button>}
                   />
                 ) : (
-                  <div role="radiogroup" aria-label="Select agent" className="space-y-1.5">
+                  <div role="radiogroup" aria-label="Select agent" className="space-y-1">
                     {enabledAgents.map((ag) => {
                       const isSelected = ag.id === selectedAgent?.id;
                       return (
@@ -1061,12 +1104,12 @@ export default function AiPanel({
                           aria-checked={isSelected}
                           onClick={() => setSelectedAgentId(ag.id)}
                           className={cn(
-                            "flex w-full items-start gap-2.5 rounded-lg border p-2.5 text-left transition-colors",
+                            "flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors",
                             "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-                            isSelected ? "border-accent bg-accent-soft" : "border-line bg-panel hover:bg-hover",
+                            isSelected ? "border-accent bg-accent-soft" : "border-transparent hover:bg-hover",
                           )}
                         >
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-hover text-fg-muted" aria-hidden><AgentIcon name={ag.icon} /></span>
+                          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-hover text-fg-muted" aria-hidden><AgentIcon name={ag.icon} /></span>
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center justify-between gap-2">
                               <span className="truncate text-[13px] font-medium text-fg">{ag.name}</span>
@@ -1074,7 +1117,7 @@ export default function AiPanel({
                                 {ag.autonomyLevel === "autonomous" ? "Auto" : ag.autonomyLevel === "require_approval" ? "Approval" : "Advisory"}
                               </Badge>
                             </span>
-                            <span className="mt-0.5 line-clamp-2 block text-[12px] text-fg-muted">{ag.description}</span>
+                            <span className="line-clamp-2 block text-[12px] leading-snug text-fg-muted">{ag.description}</span>
                           </span>
                         </button>
                       );
@@ -1084,7 +1127,7 @@ export default function AiPanel({
               </section>
 
               {selectedAgent && (
-                <section className="space-y-2 rounded-lg border border-line bg-panel p-3">
+                <section className="space-y-2">
                   <SectionLabel right={`${selectedAgent.allowedTools.length} tools`}>Goal</SectionLabel>
                   <Textarea
                     rows={2}
@@ -1094,21 +1137,21 @@ export default function AiPanel({
                     placeholder={`Optional goal for ${selectedAgent.name}. Leave blank for the default workflow.`}
                     className="min-h-14 resize-none"
                   />
-                  <Button variant="primary" className="w-full max-md:!h-10" onClick={handleRunAgent} loading={isAgentRunning} leadingIcon={<Play size={13} />}>
+                  <Button variant="primary" size="sm" className="w-full max-md:!h-10" onClick={handleRunAgent} loading={isAgentRunning} leadingIcon={<Play size={13} />}>
                     {isAgentRunning ? "Running plan..." : `Run ${selectedAgent.name}`}
                   </Button>
                 </section>
               )}
 
               {activeRun && (
-                <section className="space-y-3 border-t border-line pt-4">
+                <section className="space-y-2.5 border-t border-line pt-3">
                   <SectionLabel right={<RunStatusBadge status={activeRun.status} />}>Run timeline</SectionLabel>
                   {activeRun.steps.length === 0 ? <LoadingLines label="Starting agent run" /> : <RunTimeline run={activeRun} onDecide={handleApprovePendingStep} openNoteId={createdByRun[activeRun.id]} onOpenNote={onSelectNote} />}
                 </section>
               )}
 
               {recentRuns.length > 0 && (
-                <section className="space-y-2 border-t border-line pt-4">
+                <section className="space-y-1.5 border-t border-line pt-3">
                   <SectionLabel>Recent runs</SectionLabel>
                   <ul className="space-y-1">
                     {recentRuns.slice(0, 3).map((r) => (
@@ -1117,7 +1160,7 @@ export default function AiPanel({
                           onClick={() => setActiveRun(r)}
                           aria-pressed={activeRun?.id === r.id}
                           className={cn(
-                            "flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-hover",
+                            "flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-hover max-md:min-h-11",
                             "focus-visible:outline-2 focus-visible:outline-accent",
                             activeRun?.id === r.id && "bg-accent-soft hover:bg-accent-soft",
                           )}

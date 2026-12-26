@@ -3,12 +3,16 @@ import { ToastViewport } from "../../ui";
 import type { ToastItem, ToastTone } from "../../ui";
 import type { OrgRole } from "../org/orgApi";
 
-export function SectionHeader({ title, description, action }: { title: string; description?: string; action?: React.ReactNode }) {
+/** Compact section heading: title (plus optional count) and one line of description on the left, actions on the right. */
+export function SectionHeader({ title, description, action, count }: { title: string; description?: string; action?: React.ReactNode; count?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-end">
-      <div className="min-w-0">
-        <h2 className="text-[16px] font-semibold text-fg">{title}</h2>
-        {description && <p className="mt-0.5 text-[13px] text-fg-muted">{description}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div className="min-w-0 flex-1">
+        <h2 className="flex items-baseline gap-2 text-[15px] font-semibold text-fg">
+          {title}
+          {count !== undefined && count !== null && <span className="text-[12px] font-normal text-fg-subtle tabular-nums">{count}</span>}
+        </h2>
+        {description && <p className="text-[12px] text-fg-muted">{description}</p>}
       </div>
       {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
     </div>
@@ -18,7 +22,7 @@ export function SectionHeader({ title, description, action }: { title: string; d
 /** Label/value row for detail sheets. */
 export function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[120px_1fr] gap-3 py-2 text-[13px]">
+    <div className="grid grid-cols-[112px_1fr] gap-3 py-1.5 text-[13px]">
       <dt className="text-fg-muted">{label}</dt>
       <dd className="min-w-0 break-words text-fg">{children}</dd>
     </div>

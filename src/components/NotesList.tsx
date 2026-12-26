@@ -17,9 +17,14 @@ import {
   RotateCcw,
   Lock,
   X,
+  Check,
+  MoreHorizontal,
+  Rows3,
+  Rows2,
 } from "lucide-react";
 import { Note, Folder } from "../types";
-import { Badge, Button, Dialog, EmptyState, IconButton, Input, Kbd, Menu, Segmented, Skeleton, cn } from "../ui";
+import { Badge, Button, Dialog, EmptyState, IconButton, Input, Kbd, Menu, Skeleton, cn } from "../ui";
+import type { MenuEntry } from "../ui";
 import type { NoteIndexes } from "../features/indexes/useNoteIndexes";
 import { searchNotes } from "../features/search/searchNotes";
 import SnippetText from "../features/search/SnippetText";
@@ -145,22 +150,27 @@ function NotesList({
   const [sortField, setSortField] = useState<"updatedAt" | "title">("updatedAt");
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [lastClickedId, setLastClickedId] = useState<string | null>(null);
-  const [isMoveMenuOpen, setIsMoveMenuOpen] = useState(false);
   const [isMultiSelectMode, setIsMultiSelectMode] = useState(false);
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(max-width: 767px)").matches);
+  useEffect(() => {
+    const mq = typeof window !== "undefined" ? window.matchMedia?.("(max-width: 767px)") : undefined;
+    if (!mq) return;
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
   const notesListRef = useRef<HTMLDivElement>(null);
-  const bulkMoveMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       const target = event.target as Node;
-      if (isMoveMenuOpen && bulkMoveMenuRef.current && !bulkMoveMenuRef.current.contains(target)) {
-        setIsMoveMenuOpen(false);
-      }
       if (
         (selectedNoteIds.length > 0 || isMultiSelectMode) &&
         notesListRef.current &&
-        !notesListRef.current.contains(target)
+        !notesListRef.current.contains(target) &&
+        // Menus are portalled to <body>; clicks inside them must not clear the selection.
+        !(target instanceof Element && target.closest('[role="menu"]'))
       ) {
         const isPopoverOrModal = document.getElementById("user-profile-popover")?.contains(target) ||
                                  document.getElementById("settings-modal-overlay")?.contains(target) ||
@@ -176,7 +186,7 @@ function NotesList({
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [isMoveMenuOpen, selectedNoteIds, isMultiSelectMode]);
+  }, [selectedNoteIds, isMultiSelectMode]);
 
   // Clear selections when active folder or tag changes
   useEffect(() => {
@@ -417,6 +427,9 @@ function NotesList({
     const status = note.isTrashed ? "Trashed" : note.isArchived ? "Archived" : note.status || "";
     const statusTone = note.isTrashed ? "danger" : note.status === "Published" ? "success" : note.status === "In Review" ? "warning" : "neutral";
     const highlighted = isActive || isSelected;
+    const hit = searchResult?.hits.get(note.id);
+    // Two-line snippets only outside the virtual list (which relies on fixed row heights).
+    const clampSnippet = !!hit && !compact && !virtualEnabled;
 
     return (
       <div
@@ -438,16 +451,16 @@ function NotesList({
         draggable
         onDragStart={(e) => handleDragStart(e, note)}
         className={cn(
-          "group relative mx-1.5 mb-px flex cursor-pointer select-none gap-2 rounded-md px-3 outline-none transition-colors duration-150",
+          "group relative mx-1.5 mb-px flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 outline-none transition-colors duration-150",
           "focus-visible:ring-2 focus-visible:ring-accent/50",
-          compact ? "min-h-10 items-center py-1.5 sm:min-h-8" : "py-2.5",
+          compact ? "h-8 max-md:h-10" : clampSnippet ? "min-h-14 py-2" : "h-14",
           highlighted ? "bg-accent-soft" : "hover:bg-hover",
         )}
       >
         {isActive && <span aria-hidden className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-full bg-accent" />}
 
         {multiMode && (
-          <div className="flex items-start pt-0.5" onClick={(e) => e.stopPropagation()}>
+          <div className="flex shrink-0 items-center" onClick={(e) => e.stopPropagation()}>
             <input
               type="checkbox"
               checked={isSelected}
@@ -459,7 +472,7 @@ function NotesList({
         )}
 
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex h-5 items-center gap-2">
             <h4 className={cn("min-w-0 flex-1 truncate text-[13px] font-medium", isActive ? "text-accent" : "text-fg")}>
               {note.title || "Untitled Note"}
             </h4>
@@ -505,15 +518,13 @@ function NotesList({
           </div>
 
           {!compact && (
-            <p className={cn("mt-0.5 text-[12px] text-fg-muted", searchResult?.hits.get(note.id) ? "line-clamp-2" : "truncate")}>
-              {searchResult?.hits.get(note.id) ? <SnippetText snippet={searchResult.hits.get(note.id)!.snippet} /> : excerpt}
-            </p>
-          )}
-
-          {!compact && ((status && status !== "Draft") || note.tags.length > 0) && (
-            <div className="mt-1.5 flex items-center gap-1 overflow-hidden">
-              {status && status !== "Draft" && <Badge tone={statusTone}>{status}</Badge>}
-              {note.tags.slice(0, 2).map((tag) => (
+            // One meta line: excerpt (or search snippet), then status and the first tag, so every row has the same height.
+            <div className="mt-0.5 flex h-[18px] min-w-0 items-center gap-1.5" style={clampSnippet ? { height: "auto" } : undefined}>
+              <p className={cn("min-w-0 flex-1 text-[12px] leading-[18px] text-fg-muted", clampSnippet ? "line-clamp-2" : "truncate")}>
+                {hit ? <SnippetText snippet={hit.snippet} /> : excerpt}
+              </p>
+              {status && status !== "Draft" && <Badge tone={statusTone} className="shrink-0 !py-0 !text-[10.5px]">{status}</Badge>}
+              {note.tags.slice(0, 1).map((tag) => (
                 <button
                   key={tag}
                   type="button"
@@ -521,13 +532,13 @@ function NotesList({
                     e.stopPropagation();
                     if (setActiveTag) setActiveTag(activeTag === tag ? null : tag);
                   }}
-                  className="max-w-[96px] cursor-pointer truncate rounded-full bg-hover px-2 text-[11px] leading-5 text-fg-muted transition-colors hover:bg-active hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+                  className="max-w-[84px] shrink-0 cursor-pointer truncate rounded-full bg-hover px-1.5 text-[10.5px] leading-[16px] text-fg-muted transition-colors hover:bg-active hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
                   title={`Filter by tag: #${tag}`}
                 >
                   #{tag}
                 </button>
               ))}
-              {note.tags.length > 2 && <span className="text-[11px] text-fg-subtle">+{note.tags.length - 2}</span>}
+              {note.tags.length > 1 && <span className="shrink-0 text-[10.5px] text-fg-subtle" title={note.tags.slice(1).map((t) => `#${t}`).join(" ")}>+{note.tags.length - 1}</span>}
             </div>
           )}
         </div>
@@ -565,7 +576,8 @@ function NotesList({
   // ---- Windowing for large lists (hand-rolled, fixed row heights) ----
   const VIRTUAL_THRESHOLD = 300;
   const HEADER_H = 28;
-  const rowH = density === "compact" ? 41 : 82;
+  // Row + 1px gap; compact rows are 40px on phones (touch targets), 32px elsewhere.
+  const rowH = density === "compact" ? (narrow ? 41 : 33) : 57;
   const scrollRef = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportH, setViewportH] = useState(800);
@@ -619,7 +631,47 @@ function NotesList({
     return { rows: flatRows.slice(lo, end), offset: rowOffsets[lo], total: rowOffsets[flatRows.length] };
   }, [flatRows, rowOffsets, scrollTop, viewportH]);
 
-  const bulkBtn = "inline-flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-md border border-line bg-panel text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent cursor-pointer";
+  const toggleSelectMode = () => {
+    const newMode = !isMultiSelectMode;
+    setIsMultiSelectMode(newMode);
+    if (!newMode) {
+      setSelectedNoteIds([]);
+    } else if (activeNoteId) {
+      setSelectedNoteIds((prev) => (prev.includes(activeNoteId) ? prev : [...prev, activeNoteId]));
+    }
+  };
+  const confirmEmptyTrash = () => {
+    if (onEmptyTrash && confirm("Are you sure you want to permanently delete all notes in the Trash? This action cannot be undone.")) {
+      onEmptyTrash();
+    }
+  };
+  const on = (active: boolean) => (active ? <Check size={14} /> : <span className="w-3.5" aria-hidden />);
+
+  // Secondary list controls live in one menu: selection, sort, density, and Empty trash.
+  const viewItems: MenuEntry[] = [
+    { id: "select", label: isMultiSelectMode ? "Stop selecting" : "Select notes", icon: <ListChecks size={14} />, onSelect: toggleSelectMode },
+    "separator",
+    { id: "sort-updated", label: "Sort by last edited", icon: on(sortField === "updatedAt"), onSelect: () => setSortField("updatedAt") },
+    { id: "sort-title", label: "Sort by title A-Z", icon: on(sortField === "title"), onSelect: () => setSortField("title") },
+    "separator",
+    { id: "density-cozy", label: "Cozy rows", icon: density === "comfortable" ? <Check size={14} /> : <Rows2 size={14} />, onSelect: () => setDensity("comfortable") },
+    { id: "density-compact", label: "Compact rows", icon: density === "compact" ? <Check size={14} /> : <Rows3 size={14} />, onSelect: () => setDensity("compact") },
+    ...(activeFolder === "Trash" && hasNotes && onEmptyTrash
+      ? (["separator", { id: "empty-trash", label: "Empty trash", icon: <Trash2 size={14} />, danger: true, onSelect: confirmEmptyTrash }] as MenuEntry[])
+      : []),
+  ];
+
+  const clearSelection = () => setSelectedNoteIds([]);
+  const bulkMoreItems: MenuEntry[] = [
+    ...(onBulkFavoriteNotes ? [{ id: "bulk-fav", label: "Add to favorites", icon: <Star size={14} />, onSelect: () => { onBulkFavoriteNotes(selectedNoteIds, true); clearSelection(); } }] : []),
+    ...(onBulkArchiveNotes ? [{ id: "bulk-archive", label: "Archive", icon: <Archive size={14} />, onSelect: () => { onBulkArchiveNotes(selectedNoteIds, true); clearSelection(); } }] : []),
+  ];
+  const moveItems: MenuEntry[] = folders.map((folder) => ({
+    id: `move-${folder.id}`,
+    label: folder.name || "Untitled folder",
+    icon: <FolderIcon size={14} style={folder.color ? { color: folder.color } : undefined} />,
+    onSelect: () => { onBulkMoveNotes?.(selectedNoteIds, folder.id); clearSelection(); },
+  }));
 
   return (
     <div
@@ -628,8 +680,8 @@ function NotesList({
       className={`${width ? "" : "w-[360px]"} relative flex h-full max-w-full flex-col border-r border-line bg-sidebar text-fg`}
       style={width ? { width: `${width}px`, minWidth: `${width}px`, flexGrow: 0, flexShrink: 0 } : undefined}
     >
-      {/* Header */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+      {/* Header: title, count, tag filter; New note and one options menu */}
+      <div className="flex h-11 shrink-0 items-center gap-2 pl-4 pr-2">
         <h2 className="min-w-0 truncate text-[14px] font-semibold text-fg">{folderHeading}</h2>
         {!loading && <span className="text-[12px] tabular-nums text-fg-subtle">{sortedNotes.length}</span>}
         {activeTag && (
@@ -646,82 +698,41 @@ function NotesList({
           </Badge>
         )}
         <div className="ml-auto flex items-center gap-0.5">
-          {activeFolder === "Trash" && hasNotes && onEmptyTrash && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="!text-danger"
-              leadingIcon={<Trash2 size={12} />}
-              onClick={() => {
-                if (confirm("Are you sure you want to permanently delete all notes in the Trash? This action cannot be undone.")) {
-                  onEmptyTrash();
-                }
-              }}
-            >
-              Empty
+          {isMultiSelectMode && (
+            <Button id="multi-select-toggle-btn" size="sm" variant="ghost" aria-pressed onClick={toggleSelectMode}>
+              Done
             </Button>
           )}
-          <IconButton
-            id="multi-select-toggle-btn"
-            label="Toggle select mode"
-            aria-pressed={isMultiSelectMode}
-            className={cn(isMultiSelectMode && "!bg-accent-soft !text-accent")}
-            onClick={() => {
-              const newMode = !isMultiSelectMode;
-              setIsMultiSelectMode(newMode);
-              if (!newMode) {
-                setSelectedNoteIds([]);
-              } else if (activeNoteId) {
-                setSelectedNoteIds((prev) => (prev.includes(activeNoteId) ? prev : [...prev, activeNoteId]));
-              }
-            }}
-          >
-            <ListChecks size={15} />
-          </IconButton>
           <Menu
             align="end"
-            items={[
-              { id: "sort-updated", label: sortField === "updatedAt" ? "Last edited (current)" : "Last edited", onSelect: () => setSortField("updatedAt") },
-              { id: "sort-title", label: sortField === "title" ? "Title A-Z (current)" : "Title A-Z", onSelect: () => setSortField("title") },
-            ]}
+            items={viewItems}
             trigger={({ props }) => (
-              <IconButton id="sort-toggle-btn" label="Sort notes" {...props}>
-                <ArrowUpDown size={15} />
+              <IconButton id="sort-toggle-btn" label="List options" size="sm" {...props} className="max-md:!h-10 max-md:!w-10">
+                <MoreHorizontal size={15} />
               </IconButton>
             )}
           />
-          <IconButton id="new-note-header-btn" label="New note" variant="subtle" onClick={onNewNote}>
+          <IconButton id="new-note-header-btn" label="New note" size="sm" variant="subtle" onClick={onNewNote} className="max-md:!h-10 max-md:!w-10">
             <Plus size={15} />
           </IconButton>
         </div>
       </div>
 
-      {/* Search + density */}
-      <div className="flex shrink-0 items-center gap-2 px-3 py-2">
-        <div className="min-w-0 flex-1">
-          <Input
-            id="notes-search-input"
-            type="search"
-            aria-label="Search notes"
-            placeholder="Search notes"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            leadingIcon={<Search size={13} />}
-            trailing={searchQuery ? undefined : <Kbd>/</Kbd>}
-          />
-          {indexes?.status === "building" && searchQuery.trim() && (
-            <p className="mt-1 text-[11px] text-fg-subtle" role="status">Indexing notes ({indexes.done}/{indexes.total}). Showing basic matches until it finishes.</p>
-          )}
-        </div>
-        <Segmented
-          size="sm"
-          value={density}
-          onChange={(v) => setDensity(v as "comfortable" | "compact")}
-          items={[
-            { id: "comfortable", label: "Cozy" },
-            { id: "compact", label: "Compact" },
-          ]}
+      {/* Search */}
+      <div className="shrink-0 px-3 pb-2">
+        <Input
+          id="notes-search-input"
+          type="search"
+          aria-label="Search notes"
+          placeholder="Search notes"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          leadingIcon={<Search size={13} />}
+          trailing={searchQuery ? undefined : <Kbd>/</Kbd>}
         />
+        {indexes?.status === "building" && searchQuery.trim() && (
+          <p className="mt-1 text-[11px] text-fg-subtle" role="status">Indexing notes ({indexes.done}/{indexes.total}). Showing basic matches until it finishes.</p>
+        )}
       </div>
 
       {/* List */}
@@ -731,12 +742,12 @@ function NotesList({
         role="listbox"
         aria-label={`${folderHeading} notes`}
         aria-multiselectable
-        className={cn("min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-4", multiMode && selectedNoteIds.length > 0 && "pb-20")}
+        className={cn("min-h-0 flex-1 overflow-y-auto overflow-x-hidden border-t border-line pb-3", multiMode && selectedNoteIds.length > 0 && "pb-16")}
       >
         {loading ? (
-          <div className="flex flex-col gap-1 px-3 py-2" aria-busy="true" aria-label="Loading notes">
+          <div className="flex flex-col px-4 py-1" aria-busy="true" aria-label="Loading notes">
             {Array.from({ length: 7 }).map((_, i) => (
-              <div key={i} className="flex flex-col gap-1.5 py-2">
+              <div key={i} className="flex h-14 flex-col justify-center gap-1.5">
                 <Skeleton className="h-3.5 w-2/3" />
                 <Skeleton className="h-3 w-full" />
               </div>
@@ -761,7 +772,7 @@ function NotesList({
             <div style={{ transform: `translateY(${virtual.offset}px)` }}>
               {virtual.rows.map((row) =>
                 row.kind === "header" ? (
-                  <div key={`h-${row.key}`} style={{ height: HEADER_H }} className="flex items-end px-4 pb-1 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">
+                  <div key={`h-${row.key}`} style={{ height: HEADER_H }} className="flex items-end px-4 pb-1 text-[11px] font-medium text-fg-subtle">
                     {row.label}
                   </div>
                 ) : (
@@ -774,8 +785,8 @@ function NotesList({
           </div>
         ) : (
           groups.filter((g) => g.items.length > 0).map((g) => (
-            <div key={g.key} role="group" aria-label={g.label} className="pb-2">
-              <div className="sticky top-0 z-10 bg-sidebar px-4 pb-1 pt-2 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">
+            <div key={g.key} role="group" aria-label={g.label} className="pb-1">
+              <div className="sticky top-0 z-10 flex items-end bg-sidebar px-4 pb-1 text-[11px] font-medium text-fg-subtle" style={{ height: HEADER_H }}>
                 {g.label}
               </div>
               {g.items.map(renderNoteCard)}
@@ -784,104 +795,77 @@ function NotesList({
         )}
       </div>
 
-      {/* Bulk actions */}
+      {/* Bulk actions: the common ones as buttons, the rest in a menu */}
       {((isMultiSelectMode && selectedNoteIds.length > 0) || selectedNoteIds.length > 1) && (
-        <div className="absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-2 border-t border-line bg-raised p-3 shadow-pop">
-          <div className="flex flex-col">
-            <span className="text-[13px] font-medium text-fg">{selectedNoteIds.length} selected</span>
-            <button
-              type="button"
-              onClick={() => setSelectedNoteIds([])}
-              className="cursor-pointer text-left text-[12px] text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
-            >
-              Deselect all
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {activeFolder === "Trash" ? (
-              <>
-                {onBulkRestoreNotes && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    leadingIcon={<RotateCcw size={12} />}
-                    onClick={() => {
-                      onBulkRestoreNotes(selectedNoteIds);
-                      setSelectedNoteIds([]);
-                    }}
-                  >
-                    Restore
-                  </Button>
-                )}
-                {onBulkDeletePermanently && (
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    leadingIcon={<Trash2 size={12} />}
-                    onClick={() => {
-                      if (confirm(`Are you sure you want to permanently delete these ${selectedNoteIds.length} notes? This action cannot be undone.`)) {
-                        onBulkDeletePermanently(selectedNoteIds);
-                        setSelectedNoteIds([]);
-                      }
-                    }}
-                  >
-                    Delete permanently
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                {onBulkFavoriteNotes && (
-                  <button type="button" aria-label="Favorite selected" title="Favorite" className={bulkBtn}
-                    onClick={() => { onBulkFavoriteNotes(selectedNoteIds, true); setSelectedNoteIds([]); }}>
-                    <Star size={14} />
-                  </button>
-                )}
-                {onBulkArchiveNotes && (
-                  <button type="button" aria-label="Archive selected" title="Archive" className={bulkBtn}
-                    onClick={() => { onBulkArchiveNotes(selectedNoteIds, true); setSelectedNoteIds([]); }}>
-                    <Archive size={14} />
-                  </button>
-                )}
-                {onBulkMoveNotes && (
-                  <div ref={bulkMoveMenuRef} className="relative">
-                    <button type="button" aria-label="Move selected to folder" aria-haspopup="menu" aria-expanded={isMoveMenuOpen} title="Move to folder" className={bulkBtn}
-                      onClick={() => setIsMoveMenuOpen(!isMoveMenuOpen)}>
-                      <FolderInput size={14} />
-                    </button>
-                    {isMoveMenuOpen && (
-                      <div role="menu" className="absolute bottom-12 right-0 z-50 flex max-h-56 w-52 flex-col gap-px overflow-y-auto rounded-lg border border-line bg-raised p-1 shadow-pop">
-                        <span className="px-2 py-1 text-[11px] font-medium uppercase tracking-wide text-fg-subtle">Move to</span>
-                        {folders.map((folder) => (
-                          <button
-                            key={folder.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              onBulkMoveNotes(selectedNoteIds, folder.id);
-                              setSelectedNoteIds([]);
-                              setIsMoveMenuOpen(false);
-                            }}
-                            className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent"
-                          >
-                            <FolderIcon size={13} className="shrink-0 text-fg-subtle" style={folder.color ? { color: folder.color } : undefined} aria-hidden />
-                            <span className="truncate">{folder.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {onBulkDeleteNotes && (
-                  <button type="button" aria-label="Move selected to trash" title="Trash" className={cn(bulkBtn, "hover:!text-danger")}
-                    onClick={() => { onBulkDeleteNotes(selectedNoteIds); setSelectedNoteIds([]); }}>
-                    <Trash2 size={14} />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+        <div className="absolute inset-x-2 bottom-2 z-30 flex h-11 items-center gap-1 rounded-lg border border-line bg-raised pl-3 pr-1 shadow-pop">
+          <span className="text-[13px] font-medium tabular-nums text-fg">{selectedNoteIds.length} selected</span>
+          <IconButton label="Clear selection" size="sm" onClick={clearSelection} className="max-md:!h-10 max-md:!w-10">
+            <X size={13} />
+          </IconButton>
+          <span className="flex-1" />
+          {activeFolder === "Trash" ? (
+            <>
+              {onBulkRestoreNotes && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  leadingIcon={<RotateCcw size={12} />}
+                  onClick={() => {
+                    onBulkRestoreNotes(selectedNoteIds);
+                    clearSelection();
+                  }}
+                >
+                  Restore
+                </Button>
+              )}
+              {onBulkDeletePermanently && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  leadingIcon={<Trash2 size={12} />}
+                  onClick={() => {
+                    if (confirm(`Are you sure you want to permanently delete these ${selectedNoteIds.length} notes? This action cannot be undone.`)) {
+                      onBulkDeletePermanently(selectedNoteIds);
+                      clearSelection();
+                    }
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              {onBulkMoveNotes && moveItems.length > 0 && (
+                <Menu
+                  align="end"
+                  className="max-h-64 w-56"
+                  items={moveItems}
+                  trigger={({ props }) => (
+                    <Button {...props} size="sm" variant="ghost" leadingIcon={<FolderInput size={13} />} aria-label="Move selected to folder">
+                      Move
+                    </Button>
+                  )}
+                />
+              )}
+              {onBulkDeleteNotes && (
+                <IconButton label="Move selected to trash" size="sm" onClick={() => { onBulkDeleteNotes(selectedNoteIds); clearSelection(); }} className="hover:!text-danger max-md:!h-10 max-md:!w-10">
+                  <Trash2 size={14} />
+                </IconButton>
+              )}
+              {bulkMoreItems.length > 0 && (
+                <Menu
+                  align="end"
+                  items={bulkMoreItems}
+                  trigger={({ props }) => (
+                    <IconButton {...props} label="More actions for selected notes" size="sm" className="max-md:!h-10 max-md:!w-10">
+                      <MoreHorizontal size={14} />
+                    </IconButton>
+                  )}
+                />
+              )}
+            </>
+          )}
         </div>
       )}
       <Dialog

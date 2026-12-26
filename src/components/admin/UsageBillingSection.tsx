@@ -42,7 +42,7 @@ export function UsageSection() {
   const ratio = limit > 0 && u ? u.usage.actions / limit : 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader title="Usage and plan" description="Metered AI usage for the current period and the limits of your plan." />
       {usage.error != null && <ErrorAlert error={usage.error} onRetry={usage.reload} />}
       {u && u.scope !== "org" && (
@@ -52,7 +52,7 @@ export function UsageSection() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-20" />)}</div>
       ) : u ? (
         <>
-          <Panel className="space-y-2 p-4">
+          <Panel className="space-y-2 p-3">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-[13px] font-medium text-fg">AI actions</p>
               <p className="text-[13px] tabular-nums text-fg-muted">
@@ -72,7 +72,7 @@ export function UsageSection() {
       {tier && (
         <section aria-labelledby="plan-limits" className="space-y-2">
           <h3 id="plan-limits" className="text-[14px] font-semibold text-fg">{TIER_LABELS[tier]} plan limits</h3>
-          <DataTable caption="Plan limits" columns={LIMIT_COLS} rows={limitRows(getTierPermissions(tier))} rowKey={(r) => r.id} />
+          <DataTable dense caption="Plan limits" columns={LIMIT_COLS} rows={limitRows(getTierPermissions(tier))} rowKey={(r) => r.id} />
         </section>
       )}
     </div>
@@ -190,7 +190,7 @@ export function BillingSection() {
   const b = facts.data;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="Billing"
         description="Subscription, seats and renewal."
@@ -216,7 +216,7 @@ export function BillingSection() {
       ) : facts.loading ? (
         <Skeleton className="h-28" />
       ) : b ? (
-        <Panel className="p-4">
+        <Panel className="p-3">
           <dl className="divide-y divide-line">
             <DetailRow label="Plan">{b.planName ?? b.planId ?? "-"}</DetailRow>
             {usedSeats !== undefined && <DetailRow label="Members">{usedSeats.toLocaleString()}</DetailRow>}
@@ -262,7 +262,7 @@ export function BillingSection() {
           </Field>
           <div className="grid gap-3 sm:grid-cols-2">
             {s.plans.map((p) => (
-              <Panel key={p.id} className="flex flex-col gap-3 p-4">
+              <Panel key={p.id} className="flex flex-col gap-2 p-3">
                 <div>
                   <p className="text-[14px] font-semibold text-fg">{p.name}</p>
                   <p className="text-[12px] text-fg-muted">The price is shown by Stripe at checkout.</p>

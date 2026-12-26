@@ -26,12 +26,12 @@ export default function FirstRunPanel({
   ];
   return (
     <div className="flex h-full w-full flex-col overflow-y-auto">
-      <header className="flex h-12 shrink-0 items-center border-b border-line px-6">
-        <h1 className="truncate text-[14px] font-semibold text-fg">{workspaceName}</h1>
+      <header className="flex h-12 shrink-0 items-center px-5">
+        <h1 className="truncate text-[16px] font-semibold text-fg">{workspaceName}</h1>
       </header>
-      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-6 px-4 py-10 sm:px-6">
+      <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-4 px-4 pb-16 pt-6 sm:px-6">
         <div className="space-y-1">
-          <h2 className="text-[20px] font-semibold tracking-tight text-fg">Set up your workspace</h2>
+          <h2 className="text-[18px] font-semibold tracking-tight text-fg">Set up your workspace</h2>
           <p className="text-[13px] text-fg-muted">Your workspace is empty. Pick a starting point; this page goes away once you have notes.</p>
         </div>
         <ul className="flex flex-col overflow-hidden rounded-lg border border-line bg-panel">
@@ -42,9 +42,9 @@ export default function FirstRunPanel({
                 onClick={s.onClick}
                 onMouseEnter={s.onHover}
                 onFocus={s.onHover}
-                className="group flex w-full items-center gap-3 px-4 py-3.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover"
+                className="group flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-hover focus-visible:bg-hover"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">{s.icon}</span>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">{s.icon}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13px] font-medium text-fg">{s.title}</span>
                   <span className="block text-[12px] text-fg-muted">{s.desc}</span>

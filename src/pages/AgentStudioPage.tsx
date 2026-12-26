@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bot, BookOpen, CheckSquare, FolderTree, Play, Plus, ShieldAlert, Terminal, Trash2, Workflow } from "lucide-react";
+import { Bot, BookOpen, CheckSquare, FolderTree, Info, Play, Plus, RefreshCw, ShieldAlert, Terminal, Trash2, Workflow } from "lucide-react";
 import type {
   AgentAutonomyLevel, AgentDefinition, AgentExecutionStep, AgentRun, AgentToolCall, AgentToolName, AgentTriggerType, Note,
 } from "../types";
@@ -13,9 +13,10 @@ import { agentToFlow } from "../flow/schema";
 import { FlowLibrary } from "../features/flows/flowLibrary";
 import { localBinding, readLocalNotes } from "../features/flows/localBinding";
 import {
-  Alert, Badge, Button, Checkbox, DataTable, Dialog, EmptyState, Field, Input, PageHeader, Panel, Select, Sheet, Stat,
+  Alert, Badge, Button, Checkbox, DataTable, Dialog, EmptyState, Field, Input, Select, Sheet,
   Switch, Tabs, Textarea, ToastViewport, cn,
 } from "../ui";
+import { MoreMenu, StatStrip } from "../components/org/PageBar";
 import type { BadgeTone, Column, ToastItem } from "../ui";
 import { OrgTopBar } from "../components/org/OrgShell";
 import { formatDate, formatRelative, useResolvedOrgId } from "../components/org/orgApi";
@@ -240,14 +241,24 @@ function AgentStudio({ orgId, userEmail, resolving = false }: AgentStudioPagePro
       ),
     },
     {
-      key: "run", header: "", align: "right",
+      key: "run", header: "", align: "right", className: "w-px whitespace-nowrap",
       render: (a) => (
-        <Button
-          size="sm" leadingIcon={<Play size={12} />} loading={runningAgentId === a.id} disabled={!a.isEnabled || !!runningAgentId}
-          onClick={(e) => { e.stopPropagation(); dispatch(a); }}
-        >
-          Run
-        </Button>
+        <span className="inline-flex items-center gap-0.5" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+          <Button
+            size="sm" variant="ghost" leadingIcon={<Play size={12} />} loading={runningAgentId === a.id} disabled={!a.isEnabled || !!runningAgentId}
+            onClick={() => dispatch(a)} className="max-md:h-10"
+          >
+            Run
+          </Button>
+          <MoreMenu
+            label={`More for ${a.name}`}
+            items={[
+              { id: "open", label: "Details and settings", icon: <Info size={13} />, onSelect: () => setSelectedAgentId(a.id) },
+              { id: "flow", label: "Convert to workflow", icon: <Workflow size={13} />, onSelect: () => convertToWorkflow(a) },
+              ...(!isBuiltInAgent(a) ? ["separator" as const, { id: "delete", label: "Delete", icon: <Trash2 size={13} />, danger: true, onSelect: () => setToDelete(a) }] : []),
+            ]}
+          />
+        </span>
       ),
     },
   ];
@@ -263,19 +274,26 @@ function AgentStudio({ orgId, userEmail, resolving = false }: AgentStudioPagePro
     <div className="flex min-h-screen flex-col bg-surface text-fg">
       <ToastViewport toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))} />
       <OrgTopBar orgId={orgId} />
-      <PageHeader
-        title="Agent Studio"
-        description={orgId ? "Configure agents that work across your notes, with approval gates for write actions." : "Personal scope: agents run on your own notes. Join or create an organisation to share governance."}
-        actions={<Button variant="primary" leadingIcon={<Plus size={14} />} onClick={() => setBuilderOpen(true)}>New agent</Button>}
-      />
+      <main className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-3 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[16px] font-semibold text-fg">Agent Studio</h1>
+            <p className="text-[12px] text-fg-muted">
+              {orgId ? "Agents that work across your notes, with approval gates for write actions." : "Personal scope: agents run on your own notes. Join or create an organisation to share governance."}
+            </p>
+          </div>
+          <Button variant="primary" size="sm" leadingIcon={<Plus size={14} />} onClick={() => setBuilderOpen(true)} className="max-md:h-10">New agent</Button>
+          <MoreMenu label="More Agent Studio actions" items={[{ id: "refresh", label: "Refresh runs", icon: <RefreshCw size={13} />, onSelect: loadRemoteRuns }]} />
+        </div>
 
-      <main className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-4 py-6 sm:px-6">
-        <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Enabled agents" value={`${enabledCount} / ${agents.length}`} />
-          <Stat label="Runs recorded" value={runs.length} />
-          <Stat label="Awaiting approval" value={awaiting} />
-          <Stat label="Notes created by agents" value={notesCreated} />
-        </section>
+        <StatStrip
+          items={[
+            { label: "Enabled agents", value: `${enabledCount} / ${agents.length}` },
+            { label: "Runs recorded", value: runs.length },
+            { label: "Awaiting approval", value: awaiting },
+            { label: "Notes created by agents", value: notesCreated },
+          ]}
+        />
 
         <Tabs<Section>
           value={section}
@@ -287,7 +305,7 @@ function AgentStudio({ orgId, userEmail, resolving = false }: AgentStudioPagePro
         />
 
         {section === "agents" && (
-          <DataTable
+          <DataTable dense
             caption="Agents"
             columns={agentCols}
             rows={agents}
@@ -301,13 +319,13 @@ function AgentStudio({ orgId, userEmail, resolving = false }: AgentStudioPagePro
         )}
 
         {section === "runs" && (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {syncState === "offline" && (
               <Alert tone="warning" title="Could not reach the server" action={<Button size="sm" onClick={loadRemoteRuns}>Retry</Button>}>
                 Showing runs stored on this device.
               </Alert>
             )}
-            <DataTable
+            <DataTable dense
               caption="Agent runs"
               columns={runCols}
               rows={runs}
@@ -500,7 +518,7 @@ function AgentBuilder({ open, onClose, onCreate }: { open: boolean; onClose: () 
           ))}
           {errors.tools && <p className="text-[12px] text-danger">{errors.tools}</p>}
         </fieldset>
-        <Panel className="px-3 py-2 text-[12px] text-fg-muted">Agents are stored on this device.</Panel>
+        <p className="text-[12px] text-fg-subtle">Agents are stored on this device.</p>
       </form>
     </Sheet>
   );

@@ -95,7 +95,7 @@ export default function SharedWithMeSection({ collapsed = false }: { collapsed?:
   }
 
   return (
-    <div id="shared-with-me-section" className="mt-3">
+    <div id="shared-with-me-section" className="mt-2.5">
       <SectionLabel label="Shared with me" open={open} onToggle={() => setOpen(!open)} count={load.s === "ready" ? items.length : undefined} />
       {open && (
         <div className="flex flex-col gap-px">

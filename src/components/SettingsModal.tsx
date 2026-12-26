@@ -1,12 +1,11 @@
 import React, { Suspense, lazy, useMemo, useState } from "react";
 import {
   Layout, Sliders, Keyboard, HardDrive, Sparkles, Sun, Moon, Monitor, Shield, RefreshCw, User, Briefcase, Download, LogOut,
-  CodeXml,
-  Cpu,
+  CodeXml, Cpu, MoreHorizontal, Trash2,
 } from "lucide-react";
 import type { Settings, Folder } from "../types";
-import { Dialog, Button, Switch, Segmented, Badge, Kbd, Alert, Avatar, Spinner, AuraModePicker, cn } from "../ui";
-import { SettingsGroup, SettingRow } from "./settings/parts";
+import { Dialog, Button, IconButton, Menu, Switch, Segmented, Badge, Kbd, Alert, Avatar, Spinner, AuraModePicker, cn } from "../ui";
+import { SettingsGroup, SettingRow, SettingValue } from "./settings/parts";
 import { FLAG_TIPTAP_EDITOR, useFlag } from "../features/flags";
 import type { ImportPlan } from "../features/import/plan";
 import VaultSettings from "../features/desktop/VaultSettings";
@@ -49,18 +48,20 @@ const NAV: { group: string; items: { id: TabType; label: string; icon: React.Com
   { group: "Account", items: [
     { id: "account", label: "Profile", icon: User },
     { id: "security", label: "Security", icon: Shield },
-    { id: "developer", label: "Developer", icon: CodeXml },
-    { id: "local-models", label: "Local models", icon: Cpu },
-  ] },
-  { group: "Workspace", items: [
-    { id: "workspace", label: "Workspace", icon: Briefcase },
-    { id: "ai", label: "AI", icon: Sparkles },
-    { id: "storage", label: "Sync & storage", icon: HardDrive },
   ] },
   { group: "Preferences", items: [
     { id: "appearance", label: "Appearance", icon: Layout },
     { id: "editor", label: "Editor", icon: Sliders },
     { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+  ] },
+  { group: "Workspace", items: [
+    { id: "workspace", label: "General", icon: Briefcase },
+    { id: "ai", label: "AI", icon: Sparkles },
+    { id: "local-models", label: "Local models", icon: Cpu },
+    { id: "storage", label: "Sync & storage", icon: HardDrive },
+  ] },
+  { group: "Advanced", items: [
+    { id: "developer", label: "Developer", icon: CodeXml },
   ] },
 ];
 const ALL_ITEMS = NAV.flatMap((g) => g.items);
@@ -98,15 +99,6 @@ function formatBytes(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function Meta({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-line bg-panel px-3 py-2.5">
-      <dt className="text-[12px] text-fg-muted">{label}</dt>
-      <dd className="mt-0.5 truncate text-[13px] font-medium text-fg">{children}</dd>
-    </div>
-  );
 }
 
 export default function SettingsModal({
@@ -186,29 +178,34 @@ export default function SettingsModal({
     : null;
 
   const activeItem = ALL_ITEMS.find((t) => t.id === activeTab)!;
+  const loading = (label = "Loading") => (
+    <div className="flex items-center gap-2 py-4 text-[13px] text-fg-muted"><Spinner size={14} /> {label}</div>
+  );
 
   return (
     <Dialog open={isOpen} onClose={onClose} title="Settings" size="xl" className="sm:h-[600px]">
-      <div id="settings-modal-overlay" className="flex min-h-[420px] flex-col gap-4 sm:h-full sm:min-h-0 sm:flex-row sm:gap-6">
-        <nav aria-label="Settings sections" className="shrink-0 sm:w-48 sm:overflow-y-auto sm:border-r sm:border-line sm:pr-3">
-          <div className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 sm:mx-0 sm:flex-col sm:gap-4 sm:overflow-visible sm:px-0 sm:pb-0">
+      {/* Full-bleed two-pane layout: cancels the dialog body padding so the nav runs edge to edge. */}
+      <div id="settings-modal-overlay" className="-mx-5 -mb-4 flex min-h-[420px] flex-col border-t border-line sm:h-full sm:min-h-0 sm:flex-row">
+        <nav aria-label="Settings sections" className="shrink-0 border-b border-line sm:w-44 sm:overflow-y-auto sm:border-b-0 sm:border-r sm:py-2">
+          <div className="flex gap-0.5 overflow-x-auto px-2 py-1.5 sm:flex-col sm:gap-3 sm:overflow-visible sm:py-0">
             {NAV.map((g) => (
-              <div key={g.group} className="flex gap-1 sm:flex-col">
-                <p className="hidden px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-fg-subtle sm:block">{g.group}</p>
+              <div key={g.group} className="flex gap-0.5 sm:flex-col">
+                <p className="hidden px-2 pb-0.5 text-[11px] font-medium text-fg-subtle sm:block">{g.group}</p>
                 {g.items.map((t) => {
                   const on = t.id === activeTab;
                   return (
                     <button
                       key={t.id}
+                      type="button"
                       onClick={() => setActiveTab(t.id)}
                       aria-current={on ? "page" : undefined}
                       className={cn(
-                        "flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-2.5 text-[13px] font-medium transition-colors sm:h-8",
+                        "flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-2 text-[13px] transition-colors sm:h-7",
                         "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent",
-                        on ? "bg-accent-soft text-accent" : "text-fg-muted hover:bg-hover hover:text-fg",
+                        on ? "bg-hover font-medium text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
                       )}
                     >
-                      <t.icon size={14} />
+                      <span className={cn("flex", on ? "text-accent" : "text-fg-subtle")} aria-hidden><t.icon size={14} /></span>
                       {t.label}
                     </button>
                   );
@@ -218,59 +215,55 @@ export default function SettingsModal({
           </div>
         </nav>
 
-        <div className="min-w-0 flex-1 sm:overflow-y-auto sm:pr-1" role="region" aria-label={activeItem.label}>
-          <h3 className="mb-3 text-[16px] font-semibold text-fg">{activeItem.label}</h3>
+        <div className="min-w-0 flex-1 px-5 py-3 sm:overflow-y-auto" role="region" aria-label={activeItem.label}>
+          <h3 className="mb-2 text-[15px] font-semibold text-fg">{activeItem.label}</h3>
 
           {activeTab === "account" && (
-            <div className="space-y-6">
-              <div className="flex items-center gap-3 rounded-lg border border-line bg-panel p-4">
-                <Avatar name={name || email || "?"} src={user?.photoURL || undefined} size={40} />
+            <div className="space-y-5">
+              <div className="flex items-center gap-3 border-b border-line pb-3">
+                <Avatar name={name || email || "?"} src={user?.photoURL || undefined} size={36} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[14px] font-medium text-fg">{name || email}</p>
-                  {name && <p className="truncate text-[13px] text-fg-muted">{email}</p>}
+                  {name && <p className="truncate text-[12px] text-fg-muted">{email}</p>}
                 </div>
                 {user && (user.emailVerified ? <Badge tone="success">Email verified</Badge> : <Badge tone="warning">Email not verified</Badge>)}
               </div>
-              <SettingsGroup>
-                <SettingRow title="Display name" hint="Managed by your sign-in provider.">
-                  <span className="text-[13px] text-fg-muted">{name || "Not set"}</span>
-                </SettingRow>
-                <SettingRow title="Email">
-                  <span className="text-[13px] text-fg-muted">{email || "Unknown"}</span>
-                </SettingRow>
-                {user?.metadata?.lastSignInTime && (
-                  <SettingRow title="Last sign-in">
-                    <span className="text-[13px] text-fg-muted">{new Date(user.metadata.lastSignInTime).toLocaleString()}</span>
-                  </SettingRow>
-                )}
-              </SettingsGroup>
               {!user && isFirebaseConfigured && (
                 <Alert tone="warning" title="Not signed in">Profile details appear once you sign in.</Alert>
               )}
-              {onSignOut && (
-                <SettingsGroup title="Session">
-                  <div>
-                    <Button variant="secondary" leadingIcon={<LogOut size={13} />} onClick={onSignOut}>Sign out</Button>
-                  </div>
-                </SettingsGroup>
-              )}
+              <SettingsGroup>
+                <SettingRow title="Display name" hint="Managed by your sign-in provider.">
+                  <SettingValue>{name || "Not set"}</SettingValue>
+                </SettingRow>
+                <SettingRow title="Email">
+                  <SettingValue>{email || "Unknown"}</SettingValue>
+                </SettingRow>
+                {user?.metadata?.lastSignInTime && (
+                  <SettingRow title="Last sign-in">
+                    <SettingValue>{new Date(user.metadata.lastSignInTime).toLocaleString()}</SettingValue>
+                  </SettingRow>
+                )}
+                {onSignOut && (
+                  <SettingRow title="Session" hint="Sign out of Aura on this device.">
+                    <Button size="sm" variant="secondary" leadingIcon={<LogOut size={13} />} onClick={onSignOut} className="max-md:!h-10">Sign out</Button>
+                  </SettingRow>
+                )}
+              </SettingsGroup>
             </div>
           )}
 
           {activeTab === "workspace" && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               {(workspace || importContext) && (
-                <SettingsGroup title="Details">
-                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    {workspace?.name && <Meta label="Name">{workspace.name}</Meta>}
-                    {workspace?.role && <Meta label="Your role">{workspace.role}</Meta>}
-                    {importContext && <Meta label="Folders">{importContext.folders.length.toLocaleString()}</Meta>}
-                  </dl>
+                <SettingsGroup>
+                  {workspace?.name && <SettingRow title="Name"><SettingValue>{workspace.name}</SettingValue></SettingRow>}
+                  {workspace?.role && <SettingRow title="Your role"><SettingValue>{workspace.role}</SettingValue></SettingRow>}
+                  {importContext && <SettingRow title="Folders"><SettingValue>{importContext.folders.length.toLocaleString()}</SettingValue></SettingRow>}
                 </SettingsGroup>
               )}
               <SettingsGroup title="Import" description="Bring in Markdown, text and exported notes from other tools.">
                 {importContext ? (
-                  <Suspense fallback={<div className="flex items-center gap-2 py-6 text-[13px] text-fg-muted"><Spinner size={14} /> Loading import</div>}>
+                  <Suspense fallback={loading("Loading import")}>
                     <ImportPanel workspaceId={importContext.workspaceId} folders={importContext.folders} onImport={importContext.onImport} />
                   </Suspense>
                 ) : (
@@ -281,13 +274,11 @@ export default function SettingsModal({
           )}
 
           {activeTab === "appearance" && (
-            <div className="space-y-6">
-              <SettingsGroup title="Aura mode" description="Changes the sidebar and accent colors. High contrast also strengthens text and borders.">
-                <AuraModePicker />
-              </SettingsGroup>
-              <SettingsGroup title="Color scheme">
+            <div className="space-y-5">
+              <SettingsGroup>
                 <SettingRow title="Theme" hint="Light, dark, or follow your device.">
                   <Segmented
+                    size="sm"
                     value={theme}
                     onChange={setThemeAndSave}
                     items={[
@@ -298,13 +289,16 @@ export default function SettingsModal({
                   />
                 </SettingRow>
               </SettingsGroup>
+              <SettingsGroup title="Aura mode" description="Changes the sidebar and accent colors. High contrast also strengthens text and borders.">
+                <AuraModePicker />
+              </SettingsGroup>
             </div>
           )}
 
           {activeTab === "editor" && (
             <SettingsGroup>
               <SettingRow title="Font size" hint="Scale the editor text for comfortable reading.">
-                <Segmented value={settings.fontSize} onChange={(sz) => onUpdateSettings({ ...settings, fontSize: sz })} items={FONT_ITEMS} />
+                <Segmented size="sm" value={settings.fontSize} onChange={(sz) => onUpdateSettings({ ...settings, fontSize: sz })} items={FONT_ITEMS} />
               </SettingRow>
               <SettingRow title="Auto-save" hint="Save and sync edits as you type.">
                 <Switch label="Auto-save" checked={!!settings.autoSave} onChange={() => onUpdateSettings({ ...settings, autoSave: !settings.autoSave })} />
@@ -319,101 +313,106 @@ export default function SettingsModal({
           )}
 
           {activeTab === "local-models" && (
-            <Suspense fallback={<div className="flex items-center gap-2 py-6 text-[13px] text-fg-muted"><Spinner size={14} /> Loading</div>}>
+            <Suspense fallback={loading()}>
               <ModelManagerSection />
             </Suspense>
           )}
 
           {activeTab === "developer" && (
-            <Suspense fallback={<div className="flex items-center gap-2 py-6 text-[13px] text-fg-muted"><Spinner size={14} /> Loading</div>}>
+            <Suspense fallback={loading()}>
               <DeveloperSettingsSection />
             </Suspense>
           )}
 
           {activeTab === "security" && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               <SettingsGroup title="Sessions" description="Sign-in, multi-factor authentication and session length are managed by your identity provider.">
-                <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Meta label="This device">{deviceLabel()}</Meta>
-                  <Meta label="Signed in as">{email || "Unknown"}</Meta>
-                </dl>
-                <p className="text-[12px] text-fg-muted">To end sessions on other devices, sign out there or ask your administrator to revoke access.</p>
+                <SettingRow title="This device"><SettingValue>{deviceLabel()}</SettingValue></SettingRow>
+                <SettingRow title="Signed in as"><SettingValue>{email || "Unknown"}</SettingValue></SettingRow>
+                <p className="pt-1 text-[12px] text-fg-muted">To end sessions on other devices, sign out there or ask your administrator to revoke access.</p>
               </SettingsGroup>
               <SettingsGroup title="Encryption">
-                <p className="text-[13px] text-fg-muted">
+                <p className="text-[13px] leading-relaxed text-fg-muted">
                   Notes travel to the server over HTTPS and every request carries a signed ID token. Storage encryption at rest is provided by your
                   deployment's database and is configured by your administrator. An offline copy of your notes is kept in this browser.
                 </p>
               </SettingsGroup>
-              <SettingsGroup title="Data export" description="Download every note available on this device as a JSON file.">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button variant="secondary" leadingIcon={<Download size={13} />} onClick={exportNotes} disabled={notes.length === 0}>
-                    Export notes
+              <SettingsGroup title="Data">
+                <SettingRow title="Export notes" hint={`Download every note on this device as JSON (${notes.length.toLocaleString()} note${notes.length === 1 ? "" : "s"}).`}>
+                  <Button size="sm" variant="secondary" leadingIcon={<Download size={13} />} onClick={exportNotes} disabled={notes.length === 0} className="max-md:!h-10">
+                    Export
                   </Button>
-                  <span className="text-[12px] text-fg-muted">{notes.length.toLocaleString()} note{notes.length === 1 ? "" : "s"}</span>
-                </div>
+                </SettingRow>
               </SettingsGroup>
             </div>
           )}
 
           {activeTab === "ai" && (
-            <div className="space-y-6">
+            <div className="space-y-4">
               <SettingsGroup title="Usage and policy" description="AI actions are metered per month. Your organization's policy decides where AI requests may run.">
-                <div className="rounded-lg border border-line bg-panel p-4">
+                <div className="pt-1.5">
                   <UsageSummary state={usage} onRetry={refreshUsage} />
                 </div>
               </SettingsGroup>
-              <p className="text-[12px] text-fg-muted">The model and its settings are chosen by your workspace administrator on the server.</p>
+              <p className="border-t border-line pt-3 text-[12px] text-fg-muted">The model and its settings are chosen by your workspace administrator on the server.</p>
             </div>
           )}
 
           {activeTab === "storage" && (
-            <div className="space-y-6">
+            <div className="space-y-5">
               <VaultSettings />
               <SettingsGroup title="Status" description="Notes sync to the server; an offline copy is kept in this browser.">
-                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <Meta label="Sync">{syncBadge ?? <span className="text-fg-muted">Not reported</span>}</Meta>
-                  <Meta label="Pending changes">{typeof pendingChanges === "number" ? pendingChanges.toLocaleString() : "Not reported"}</Meta>
-                  <Meta label="Notes on this device">{notes.length.toLocaleString()}</Meta>
-                  <Meta label="Local size">{formatBytes(localBytes)}</Meta>
-                </dl>
-                {lastSync && <p className="text-[12px] text-fg-muted">Last manual sync {lastSync.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>}
+                <SettingRow title="Sync">
+                  <div className="flex items-center gap-1.5">
+                    {syncBadge ?? <SettingValue>Not reported</SettingValue>}
+                    <Button size="sm" variant="secondary" loading={isSyncingNow} onClick={handleForceSync} leadingIcon={<RefreshCw size={13} />} disabled={!onForceSync} className="max-md:!h-10">
+                      {isSyncingNow ? "Syncing" : "Sync now"}
+                    </Button>
+                    <Menu
+                      align="end"
+                      items={[
+                        { id: "clear-cache", label: "Clear offline cache...", icon: <Trash2 size={13} />, danger: true, disabled: isSyncingNow || !onClearCache, onSelect: () => setConfirmClear(true) },
+                      ]}
+                      trigger={({ props }) => (
+                        <IconButton {...props} size="sm" label="More sync actions" className="max-md:!h-10 max-md:!w-10">
+                          <MoreHorizontal size={15} />
+                        </IconButton>
+                      )}
+                    />
+                  </div>
+                </SettingRow>
+                <SettingRow title="Pending changes"><SettingValue>{typeof pendingChanges === "number" ? pendingChanges.toLocaleString() : "Not reported"}</SettingValue></SettingRow>
+                <SettingRow title="Notes on this device"><SettingValue>{notes.length.toLocaleString()}</SettingValue></SettingRow>
+                <SettingRow title="Local size"><SettingValue>{formatBytes(localBytes)}</SettingValue></SettingRow>
+                {lastSync && (
+                  <SettingRow title="Last manual sync"><SettingValue>{lastSync.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</SettingValue></SettingRow>
+                )}
               </SettingsGroup>
 
               {syncResult && <Alert tone={syncResult.tone} title={syncResult.tone === "danger" ? "Sync problem" : "Done"}>{syncResult.text}</Alert>}
 
-              <SettingsGroup title="Actions">
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="primary" loading={isSyncingNow} onClick={handleForceSync} leadingIcon={<RefreshCw size={13} />} disabled={!onForceSync}>
-                    {isSyncingNow ? "Syncing" : "Sync now"}
-                  </Button>
-                  <Button variant="secondary" disabled={isSyncingNow || !onClearCache} onClick={() => setConfirmClear(true)}>
-                    Clear offline cache
-                  </Button>
-                </div>
-                {confirmClear && (
-                  <Alert
-                    tone="danger"
-                    title="Clear the offline cache?"
-                    action={
-                      <div className="flex gap-2">
-                        <Button variant="ghost" size="sm" onClick={() => setConfirmClear(false)} data-autofocus>Cancel</Button>
-                        <Button variant="danger" size="sm" onClick={handleClearCache}>Clear cache</Button>
-                      </div>
-                    }
-                  >
-                    Pending edits are uploaded first. Local copies of {notes.length.toLocaleString()} notes are then removed and downloaded again from the server.
-                  </Alert>
-                )}
-              </SettingsGroup>
+              {confirmClear && (
+                <Alert
+                  tone="danger"
+                  title="Clear the offline cache?"
+                  action={
+                    <div className="flex gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => setConfirmClear(false)} data-autofocus>Cancel</Button>
+                      <Button variant="danger" size="sm" onClick={handleClearCache}>Clear cache</Button>
+                    </div>
+                  }
+                >
+                  Pending edits are uploaded first. Local copies of {notes.length.toLocaleString()} notes are then removed and downloaded again from the server.
+                </Alert>
+              )}
             </div>
           )}
 
           {activeTab === "shortcuts" && (
             <SettingsGroup description="On macOS, use Cmd in place of Ctrl.">
-              <ul className="rounded-lg border border-line">
+              <ul>
                 {SHORTCUTS.map(([cmd, keys]) => (
-                  <li key={cmd} className="flex items-center justify-between gap-3 border-b border-line px-3 py-2 last:border-b-0">
+                  <li key={cmd} className="flex min-h-9 items-center justify-between gap-3 border-b border-line py-1.5 last:border-b-0">
                     <span className="text-[13px] text-fg">{cmd}</span>
                     <span className="flex items-center gap-1">
                       {keys.map((k) => <Kbd key={k}>{k}</Kbd>)}

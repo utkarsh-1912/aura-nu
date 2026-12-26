@@ -23,16 +23,16 @@ export function OrgTopBar({ orgId, className, children }: { orgId: string | null
   const navigate = useNavigate();
   const org = useOrg(orgId);
   return (
-    <header className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4", className)}>
-      <IconButton label="Back to workspace" onClick={() => navigate(WORKSPACE_HOME)} className="h-10 w-10 sm:h-8 sm:w-8">
+    <header className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-2 sm:px-3", className)}>
+      <IconButton label="Back to workspace" size="sm" onClick={() => navigate(WORKSPACE_HOME)} className="max-md:!h-10 max-md:!w-10">
         <ArrowLeft size={16} />
       </IconButton>
-      <LogoMark size={20} />
+      <LogoMark size={18} />
       <span className="hidden max-w-[180px] truncate text-[13px] font-medium text-fg sm:inline">
         {orgId ? (org.data?.name ?? (org.loading ? <InlineSkeleton className="h-3 w-24" /> : "Organisation")) : "Organisation"}
       </span>
       {orgId && (
-        <nav aria-label="Organisation sections" className="ml-1 flex min-w-0 items-center gap-0.5 overflow-x-auto sm:ml-3">
+        <nav aria-label="Organisation sections" className="ml-1 flex min-w-0 items-center gap-0.5 overflow-x-auto sm:ml-2">
           {NAV.map((n) => (
             <NavLink
               key={n.label}
@@ -40,7 +40,7 @@ export function OrgTopBar({ orgId, className, children }: { orgId: string | null
               end={n.end}
               className={({ isActive }) =>
                 cn(
-                  "inline-flex h-8 items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors",
+                  "inline-flex h-8 items-center rounded-md px-2 text-[13px] font-medium whitespace-nowrap transition-colors max-md:h-10",
                   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                   isActive ? "bg-active text-fg" : "text-fg-muted hover:bg-hover hover:text-fg",
                 )
@@ -101,7 +101,7 @@ export function CreateOrgPanel({ onCreated }: { onCreated: (orgId: string) => vo
 
   return (
     <Panel className="mx-auto w-full max-w-md">
-      <form onSubmit={submit} className="flex flex-col gap-4 p-5">
+      <form onSubmit={submit} className="flex flex-col gap-3 p-4">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-hover text-fg-muted" aria-hidden>
             <Building2 size={18} />
@@ -137,7 +137,7 @@ export function OrgGate({ resolution, children }: { resolution: OrgResolution; c
   return (
     <div className="flex min-h-screen flex-col bg-surface text-fg">
       <OrgTopBar orgId={null} />
-      <main className="flex flex-1 items-start justify-center px-4 py-12">
+      <main className="flex flex-1 items-start justify-center px-3 py-6">
         {resolution.state === "loading" && (
           <div className="w-full max-w-md space-y-3" aria-busy="true" aria-label="Loading organisation">
             <Skeleton className="h-6 w-1/2" />
@@ -147,8 +147,8 @@ export function OrgGate({ resolution, children }: { resolution: OrgResolution; c
         {resolution.state === "none" && <CreateOrgPanel onCreated={(id) => navigate(`/org/${encodeURIComponent(id)}`, { replace: true })} />}
         {resolution.state === "unavailable" && (
           <div className="w-full max-w-md">
-            <Alert tone="warning" title="Organizations need the database (DATABASE_URL) configured" action={<Button size="sm" onClick={resolution.retry}>Retry</Button>}>
-              This server is running without its Postgres database, so organizations, members and admin settings are unavailable. Notes and personal features still work.
+            <Alert tone="warning" title="Organizations need DATABASE_URL on the server" action={<Button size="sm" onClick={resolution.retry}>Retry</Button>}>
+              Without Postgres, organizations, members and admin settings are off. Notes and personal features still work.
             </Alert>
           </div>
         )}

@@ -26,9 +26,9 @@ export default function NodePalette({ onAdd }: { dark?: boolean; onAdd: (t: Node
   return (
     <nav
       aria-label="Node palette"
-      className="flex shrink-0 gap-2 overflow-x-auto border-b border-line bg-sidebar p-2 md:min-h-0 md:flex-1 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-3"
+      className="flex shrink-0 gap-2 overflow-x-auto border-b border-line bg-sidebar p-2 md:min-h-0 md:flex-1 md:flex-col md:gap-1 md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:p-2"
     >
-      <div className="hidden px-1 text-[12px] font-medium text-fg-muted md:block">Add a step</div>
+      <div className="hidden px-1 pb-0.5 text-[12px] font-medium text-fg-muted md:block">Add a step</div>
       {PALETTE.map((t) => {
         const m = NODE_META[t];
         return (
@@ -39,14 +39,14 @@ export default function NodePalette({ onAdd }: { dark?: boolean; onAdd: (t: Node
             onDragStart={(e) => { e.dataTransfer.setData("application/aura-flow-node", t); e.dataTransfer.effectAllowed = "move"; }}
             onClick={() => onAdd(t)}
             title="Drag onto the canvas or click to add"
-            className="flex h-10 shrink-0 cursor-grab items-center gap-2 rounded-md border border-line bg-panel px-2.5 text-left text-[13px] font-medium text-fg shadow-soft transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:h-9"
+            className="flex h-10 shrink-0 cursor-grab items-center gap-2 rounded-md border border-line bg-panel px-2.5 text-left text-[13px] font-medium text-fg shadow-soft transition-colors hover:border-line-strong hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent md:h-8"
           >
-            <span className={cn("flex h-6 w-6 items-center justify-center rounded-md", m.tone)}><m.Icon size={13} /></span>
+            <span className={cn("flex h-5 w-5 items-center justify-center rounded", m.tone)}><m.Icon size={13} /></span>
             {m.label}
           </button>
         );
       })}
-      <p className="mt-2 hidden px-1 text-[11px] leading-snug text-fg-subtle md:block">Connect the colored ports on a node's right edge to another node's left edge.</p>
+      <p className="mt-1 hidden px-1 text-[11px] leading-snug text-fg-subtle md:block">Connect the colored ports on a node's right edge to another node's left edge.</p>
     </nav>
   );
 }

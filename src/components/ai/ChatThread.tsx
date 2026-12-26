@@ -1,16 +1,17 @@
 /**
- * Conversation rendering for the AI panel (reference layout): user prompts as right-aligned bordered
- * bubbles with copy/edit icons, assistant replies with an "Answer" label, rendered Markdown and action chips.
+ * Conversation rendering for the AI panel: user prompts as right-aligned bubbles whose copy/edit icons
+ * show on hover, assistant replies as plain Markdown with one compact action row (copy, create a doc,
+ * and a "More" menu for the note actions).
  */
 import React, { useMemo } from "react";
-import { Copy, Pencil, FileText, FilePlus2, ClipboardCopy, RefreshCw, ArrowRight, Replace, Sparkles, File as FileIcon } from "lucide-react";
-import { Alert, Skeleton, cn } from "../../ui";
+import { Copy, Pencil, FileText, FilePlus2, RefreshCw, ArrowRight, Replace, Sparkles, MoreHorizontal, File as FileIcon } from "lucide-react";
+import { Alert, Menu, Skeleton, cn, type MenuEntry } from "../../ui";
 import { markdownToHtml } from "../../core/markdown";
 import { segmentMentions, type ChatTurn } from "./chatModel";
 
 /** Smaller type ramp for Markdown inside the panel (headings 17px semibold per the reference). */
 const ANSWER_MD =
-  "markdown-body text-[14px] [&_p]:!text-[14px] [&_p]:!mb-2.5 [&_p]:!leading-relaxed [&_li]:!text-[14px] " +
+  "markdown-body text-[14px] [&_p]:!text-[14px] [&_p]:!mb-2 [&_p]:!leading-relaxed [&_li]:!text-[14px] " +
   "[&_h1]:!text-[17px] [&_h1]:!mt-3 [&_h1]:!mb-2 [&_h2]:!text-[17px] [&_h2]:!mt-3 [&_h2]:!mb-2 [&_h3]:!text-[15px] [&_h3]:!mt-3 [&_h3]:!mb-1.5 " +
   "[&>*:first-child]:!mt-0 [&_pre]:!text-[12.5px] [&_pre]:overflow-x-auto [&_table]:block [&_table]:overflow-x-auto break-words";
 
@@ -35,14 +36,15 @@ export function AnswerMarkdown({ markdown, onOpenWikiLink }: { markdown: string;
   return <div className={ANSWER_MD} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-function TinyIcon({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+function TinyIcon({ label, onClick, children, ...rest }: { label: string; onClick?: React.MouseEventHandler<HTMLElement>; children: React.ReactNode } & Omit<React.HTMLAttributes<HTMLElement>, "onClick">) {
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10 max-md:w-10"
+      {...rest}
+      className="inline-flex h-6 w-6 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10 max-md:w-10"
     >
       {children}
     </button>
@@ -77,7 +79,7 @@ export function UserBubble({
 }) {
   const segments = useMemo(() => segmentMentions(turn.text, notes), [turn.text, notes]);
   return (
-    <div className="flex flex-col items-end">
+    <div className="group/turn flex flex-col items-end">
       {turn.attachments && turn.attachments.length > 0 && (
         <ul className="mb-1.5 flex max-w-[85%] flex-wrap justify-end gap-1" aria-label="Attachments sent">
           {turn.attachments.map((a, i) => (
@@ -92,7 +94,7 @@ export function UserBubble({
           ))}
         </ul>
       )}
-      <div className="max-w-[85%] rounded-xl border border-line bg-panel px-3 py-2 text-[14px] leading-relaxed text-fg shadow-soft whitespace-pre-wrap break-words">
+      <div className="max-w-[85%] rounded-xl bg-hover px-3 py-1.5 text-[14px] leading-relaxed text-fg whitespace-pre-wrap break-words">
         {segments.map((s, i) =>
           s.kind === "mention" && onOpenNote ? (
             <button key={i} type="button" onClick={() => onOpenNote(s.noteId)} className="text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent rounded-sm">
@@ -105,7 +107,8 @@ export function UserBubble({
           ),
         )}
       </div>
-      <div className="mt-0.5 flex items-center gap-0.5">
+      {/* Copy/edit appear on hover or keyboard focus (always visible on touch screens). */}
+      <div className="mt-0.5 flex items-center gap-0.5 transition-opacity md:opacity-0 md:group-hover/turn:opacity-100 md:focus-within:opacity-100">
         <TinyIcon label="Copy prompt" onClick={onCopy}><Copy size={13} /></TinyIcon>
         <TinyIcon label="Edit prompt" onClick={onEdit}><Pencil size={13} /></TinyIcon>
       </div>
@@ -144,18 +147,33 @@ export function AssistantAnswer({
       </Alert>
     );
   }
+  // "Replace note" overwrites the note, so it sits behind a menu next to "Append to note".
+  const more: MenuEntry[] = onReplace ? [{ id: "replace", label: "Replace note", icon: <Replace size={13} />, danger: true, onSelect: onReplace }] : [];
   return (
-    <div>
-      <p className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-accent">
-        <Sparkles size={13} aria-hidden /> Answer
-        {turn.model && <span className="truncate text-[11px] font-normal text-fg-subtle">· {turn.model}</span>}
-      </p>
+    <div className="group/turn">
       <AnswerMarkdown markdown={turn.text} onOpenWikiLink={onOpenWikiLink} />
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        {onCreateDoc && <ActionChip onClick={onCreateDoc} icon={<FilePlus2 size={13} />}>Create a doc</ActionChip>}
-        <ActionChip onClick={onCopy} icon={<ClipboardCopy size={13} />}>Copy to clipboard</ActionChip>
-        {onAppend && <ActionChip onClick={onAppend} icon={<ArrowRight size={13} />}>Append to note</ActionChip>}
-        {onReplace && <ActionChip onClick={onReplace} icon={<Replace size={13} />}>Replace note</ActionChip>}
+      <div className="mt-1 flex items-center gap-0.5 text-fg-subtle">
+        <TinyIcon label="Copy to clipboard" onClick={onCopy}><Copy size={13} /></TinyIcon>
+        {onCreateDoc && <TinyIcon label="Create a doc" onClick={onCreateDoc}><FilePlus2 size={13} /></TinyIcon>}
+        {onAppend && (
+          <button
+            type="button"
+            onClick={onAppend}
+            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
+          >
+            <ArrowRight size={12} aria-hidden /> Append to note
+          </button>
+        )}
+        {onAppend && more.length > 0 && (
+          <Menu
+            items={more}
+            trigger={({ props }) => (
+              <TinyIcon label="More answer actions" {...props}><MoreHorizontal size={14} /></TinyIcon>
+            )}
+          />
+        )}
+        {!onAppend && onReplace && <TinyIcon label="Replace note" onClick={onReplace}><Replace size={13} /></TinyIcon>}
+        {turn.model && <span className="ml-1 min-w-0 truncate text-[11px]" title={`Answered by ${turn.model}`}>{turn.model}</span>}
       </div>
     </div>
   );
@@ -165,7 +183,7 @@ export function AnswerSkeleton({ label = "Thinking" }: { label?: string }) {
   return (
     <div role="status" aria-live="polite" className={cn("space-y-2")}>
       <span className="sr-only">{label}</span>
-      <p className="flex items-center gap-1.5 text-[13px] font-medium text-accent"><Sparkles size={13} aria-hidden className="motion-safe:animate-pulse" /> Answer</p>
+      <p className="flex items-center gap-1.5 text-[12px] text-fg-subtle"><Sparkles size={12} aria-hidden className="text-accent motion-safe:animate-pulse" /> {label}...</p>
       <Skeleton className="h-4 w-2/3" />
       <Skeleton className="h-3 w-full" />
       <Skeleton className="h-3 w-11/12" />

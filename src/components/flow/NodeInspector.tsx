@@ -49,7 +49,7 @@ export default function NodeInspector({ node, issues, allowedTools, mcpTools = [
   return (
     <aside
       aria-label={`${meta.label} settings`}
-      className="flex max-h-[50vh] w-full shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-sidebar p-4 md:max-h-none md:w-80 md:border-l md:border-t-0"
+      className="flex max-h-[50vh] w-full shrink-0 flex-col gap-3 overflow-y-auto border-t border-line bg-sidebar p-3 md:max-h-none md:w-72 md:border-l md:border-t-0"
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-[14px] font-medium text-fg">

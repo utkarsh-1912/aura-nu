@@ -71,9 +71,9 @@ export default function NotificationsSheet({
       {nothing ? (
         <EmptyState icon={<Bell size={18} />} title="You're all caught up" description="Mentions in comments and due reminders appear here." />
       ) : (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           <section aria-labelledby="notif-mentions">
-            <div className="flex items-center gap-2">
+            <div className="flex h-7 items-center gap-2">
               <h3 id="notif-mentions" className="text-[12px] font-medium uppercase tracking-wide text-fg-subtle">Mentions</h3>
               {mentions.unread > 0 && <span className="text-[12px] text-accent">{mentions.unread} unread</span>}
               {mentions.unread > 0 && (
@@ -105,7 +105,7 @@ export default function NotificationsSheet({
           </section>
 
           <section aria-labelledby="notif-reminders">
-            <h3 id="notif-reminders" className="text-[12px] font-medium uppercase tracking-wide text-fg-subtle">Reminders</h3>
+            <h3 id="notif-reminders" className="flex h-7 items-center text-[12px] font-medium uppercase tracking-wide text-fg-subtle">Reminders</h3>
             {reminders.length === 0 ? (
               <p className="mt-2 text-[12px] text-fg-muted">No reminders are due.</p>
             ) : (
@@ -113,7 +113,7 @@ export default function NotificationsSheet({
                 {reminders.map((r) => {
                   const t = reminderTime(r.date);
                   return (
-                    <li key={r.id} className="flex items-start gap-3 py-3">
+                    <li key={r.id} className="flex items-start gap-2.5 py-2.5">
                       <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-danger" aria-hidden />
                       <div className="min-w-0 flex-1">
                         <p className="break-words text-[13px] font-medium text-fg">{r.text}</p>
@@ -121,7 +121,7 @@ export default function NotificationsSheet({
                           Due {Number.isNaN(t) ? "" : formatRelativeTime(new Date(t).toISOString())}
                           {workspaceNames[r.workspaceId] ? ` · ${workspaceNames[r.workspaceId]}` : ""}
                         </p>
-                        <div className="mt-2 flex gap-1.5">
+                        <div className="mt-1.5 flex gap-1">
                           <Button size="sm" variant="secondary" leadingIcon={<Check size={13} />} onClick={() => onComplete(r.id)}>
                             Mark done
                           </Button>

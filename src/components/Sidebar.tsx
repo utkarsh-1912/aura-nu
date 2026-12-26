@@ -38,6 +38,7 @@ import {
   Download,
   Printer,
   Mic,
+  MoreHorizontal,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { AuraModePicker, Avatar, Button, Dialog, IconButton, Logo, Menu, cn } from "../ui";
@@ -52,7 +53,7 @@ import type { SmartFolder } from "../features/smartFolders/store";
 import WorkspaceTree from "../features/sidebar/WorkspaceTree";
 import { buildTreeIndex, computeQuickCounts, flattenTree, folderKey, wsKey, type TreeRow } from "../features/sidebar/tree";
 import { useExpansion } from "../features/sidebar/expansion";
-import { CountPill, NAV_IDLE, NAV_ROW, NAV_SELECTED, RailButton, SectionLabel, WorkspaceGlyph } from "../features/sidebar/parts";
+import { NAV_IDLE, NAV_ROW, NAV_SELECTED, RailButton, SectionLabel, WorkspaceGlyph } from "../features/sidebar/parts";
 
 interface SidebarProps {
   notes: Note[];
@@ -762,6 +763,14 @@ function Sidebar({
       : []),
   ];
 
+  // "Workspace" section menu: what used to be the "Browse all" and "New workspace" rows, plus New folder.
+  const workspaceSectionItems: MenuEntry[] = [
+    { id: "ws-new-folder", label: "New folder", icon: <FolderPlus size={14} />, shortcut: "Ctrl+Shift+N", onSelect: () => handleTriggerNewFolder(undefined) },
+    { id: "ws-new", label: "New workspace", icon: <Plus size={14} />, onSelect: createWorkspace },
+    "separator",
+    { id: "ws-browse", label: "Browse all", icon: <LayoutGrid size={14} />, onSelect: browseAll },
+  ];
+
   const ctxFolder = contextMenuFolderId ? folders.find((f) => f.id === contextMenuFolderId) : null;
   const ctxItem =
     "flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-fg outline-none hover:bg-hover focus-visible:bg-hover";
@@ -821,12 +830,14 @@ function Sidebar({
       >
         <item.icon size={16} aria-hidden className={cn("shrink-0", isActive ? "" : "text-nav-muted")} />
         <span className="min-w-0 flex-1 truncate">{item.label}</span>
-        {item.count > 0 && <span className="shrink-0 text-[13px] tabular-nums text-nav-muted">{item.count}</span>}
+        {item.count > 0 && <span className="shrink-0 text-[12px] tabular-nums text-nav-muted">{item.count}</span>}
       </button>
     );
   };
 
-  const viewsOpen = sectionOpen("filters", true);
+  // Filters start collapsed (rarely used); they open by themselves while one of them is the current view.
+  const filterActive = activeTag === null && moreViews.some((v) => v.id === activeFolder);
+  const viewsOpen = sectionOpen("filters", filterActive);
   const tagsOpen = sectionOpen("tags", false);
   const recentOpen = sectionOpen("recent", true);
   const treeOpen = sectionOpen("workspace", true);
@@ -839,7 +850,7 @@ function Sidebar({
       className="relative flex h-full max-w-full shrink-0 select-none flex-col bg-nav pt-[env(safe-area-inset-top)] text-nav-fg"
     >
       {/* Top row: brand left, search / new note / collapse toggle right */}
-      <div className={cn("flex h-12 shrink-0 items-center px-2.5", collapsed ? "justify-center" : "justify-between")}>
+      <div className={cn("flex h-11 shrink-0 items-center px-2", collapsed ? "justify-center" : "justify-between")}>
         {collapsed ? (
           <RailButton id="sidebar-collapse-btn" label="Expand sidebar" onClick={() => setIsSidebarCollapsed(false)}>
             <PanelLeftOpen size={16} />
@@ -857,11 +868,29 @@ function Sidebar({
                 onClick={onOpenCommandPalette}
                 onMouseEnter={() => onPrefetch?.("palette")}
                 onFocus={() => onPrefetch?.("palette")}
-                className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg"
+                className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg max-md:!h-10 max-md:!w-10"
               >
                 <Search size={16} />
               </IconButton>
-              <IconButton id="new-note-sidebar-btn" label="New note" size="sm" onClick={onNewNote} className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg">
+              {onOpenNotifications && (
+                <span className="relative inline-flex">
+                  <IconButton
+                    id="notifications-sidebar-btn"
+                    label={notificationCount > 0 ? `Notifications (${notificationCount} unread)` : "Notifications"}
+                    size="sm"
+                    onClick={onOpenNotifications}
+                    className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg max-md:!h-10 max-md:!w-10"
+                  >
+                    <Bell size={16} />
+                  </IconButton>
+                  {notificationCount > 0 && (
+                    <span aria-hidden className="pointer-events-none absolute -right-0.5 -top-0.5 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-danger px-1 text-[10px] font-semibold tabular-nums leading-none text-danger-fg ring-2 ring-nav">
+                      {notificationCount > 99 ? "99+" : notificationCount}
+                    </span>
+                  )}
+                </span>
+              )}
+              <IconButton id="new-note-sidebar-btn" label="New note" size="sm" onClick={onNewNote} className="!text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg max-md:!h-10 max-md:!w-10">
                 <Plus size={16} />
               </IconButton>
               <IconButton
@@ -925,40 +954,44 @@ function Sidebar({
           <SharedWithMeSection collapsed />
         </nav>
       ) : (
-        <nav id="main-navigation-section" aria-label="Notes navigation" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
+        <nav id="main-navigation-section" aria-label="Notes navigation" className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2">
           {/* Primary places */}
           <div className="flex flex-col gap-px">{quickViews.map((v) => viewRow(v, v.drop))}</div>
 
-          {/* Status filters, directly under the places they filter */}
-          <div className="mt-3">
-            <SectionLabel label="Filters" open={viewsOpen} onToggle={() => toggleSection("filters", true)} />
+          {/* Status filters, directly under the places they filter (collapsed by default) */}
+          <div className="mt-2.5">
+            <SectionLabel
+              label="Filters"
+              open={viewsOpen}
+              onToggle={() => toggleSection("filters", filterActive)}
+            />
             {viewsOpen && <div className="flex flex-col gap-px">{moreViews.map((v) => viewRow(v, false))}</div>}
           </div>
 
-          {/* Notifications + Settings */}
-          <div className="mt-3 flex flex-col gap-px">
-            {onOpenNotifications && (
-              <button type="button" onClick={onOpenNotifications} className={cn(NAV_ROW, NAV_IDLE)}>
-                <Bell size={16} aria-hidden className="shrink-0 text-nav-muted" />
-                <span className="min-w-0 flex-1 truncate">Notifications</span>
-                <CountPill count={notificationCount} label={`${notificationCount} unread`} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              onMouseEnter={() => onPrefetch?.("settings")}
-              onFocus={() => onPrefetch?.("settings")}
-              className={cn(NAV_ROW, NAV_IDLE)}
-            >
-              <Settings size={16} aria-hidden className="shrink-0 text-nav-muted" />
-              <span className="min-w-0 flex-1 truncate">Settings</span>
-            </button>
-          </div>
-
-          {/* Workspace tree */}
-          <div id="folders-section" className="mt-4" onDragOver={handleDragOverHeader} onDrop={handleDropOnHeader}>
-            <SectionLabel label="Workspace" open={treeOpen} onToggle={() => toggleSection("workspace", true)} />
+          {/* Workspace tree; workspace-level actions sit in the section menu */}
+          <div id="folders-section" className="mt-2.5" onDragOver={handleDragOverHeader} onDrop={handleDropOnHeader}>
+            <SectionLabel
+              label="Workspace"
+              open={treeOpen}
+              onToggle={() => toggleSection("workspace", true)}
+              action={
+                <Menu
+                  align="end"
+                  className="w-56"
+                  items={workspaceSectionItems}
+                  trigger={({ props }) => (
+                    <IconButton
+                      {...props}
+                      label="Workspace options"
+                      size="sm"
+                      className="!h-6 !w-6 !text-nav-muted hover:!bg-nav-hover hover:!text-nav-fg max-md:!h-9 max-md:!w-9"
+                    >
+                      <MoreHorizontal size={15} />
+                    </IconButton>
+                  )}
+                />
+              }
+            />
             {treeOpen && (
               <WorkspaceTree
                 rows={treeRows}
@@ -977,21 +1010,6 @@ function Sidebar({
                 renderDraft={renderDraft}
               />
             )}
-            <div className="flex flex-col gap-px">
-              <button
-                type="button"
-                onClick={browseAll}
-                aria-current={!onBrowseAll && activeFolder === "All Notes" && activeTag === null ? "page" : undefined}
-                className={cn(NAV_ROW, !onBrowseAll && activeFolder === "All Notes" && activeTag === null ? NAV_SELECTED : NAV_IDLE)}
-              >
-                <LayoutGrid size={16} aria-hidden className="shrink-0 text-nav-muted" />
-                <span className="min-w-0 flex-1 truncate">Browse all</span>
-              </button>
-              <button type="button" onClick={createWorkspace} className={cn(NAV_ROW, "text-nav-muted hover:bg-nav-hover hover:text-nav-fg")}>
-                <Plus size={16} aria-hidden className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">New workspace</span>
-              </button>
-            </div>
           </div>
 
           {/* Smart folders */}
@@ -1012,7 +1030,7 @@ function Sidebar({
 
           {/* Tags */}
           {topTags.length > 0 && (
-            <div id="tags-section" className="mt-3">
+            <div id="tags-section" className="mt-2.5">
               <SectionLabel label="Tags" open={tagsOpen} onToggle={() => toggleSection("tags", false)} />
               {tagsOpen && (
                 <div className="flex flex-col gap-px">
@@ -1039,7 +1057,7 @@ function Sidebar({
 
           {/* Recent notes */}
           {recent.length > 0 && (
-            <div id="recent-notes-section" className="mt-3">
+            <div id="recent-notes-section" className="mt-2.5">
               <SectionLabel label="Recent notes" open={recentOpen} onToggle={() => toggleSection("recent", true)} />
               {recentOpen && (
                 <ul className="flex flex-col gap-px" aria-label="Recent notes">
@@ -1067,15 +1085,15 @@ function Sidebar({
         </nav>
       )}
 
-      {/* Footer */}
-      <div id="sidebar-footer" className="relative mt-auto shrink-0 border-t border-nav-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        {syncState && (
-          <div className="mb-1">
-            <SyncStatusIndicator state={syncState} collapsed={collapsed} />
-          </div>
+      {/* Footer: account menu and sync state on one row (stacked on the icon rail) */}
+      <div
+        id="sidebar-footer"
+        className={cn(
+          "relative mt-auto flex shrink-0 gap-0.5 border-t border-nav-line px-2 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-1.5",
+          collapsed ? "flex-col items-center" : "items-center",
         )}
-
-        <div className="[&>div]:block [&>div]:w-full">
+      >
+        <div className={cn("min-w-0 [&>div]:block [&>div]:w-full", !collapsed && "flex-1")}>
           <Menu
             align="start"
             className={`bottom-full mb-1 mt-0 ${collapsed ? "w-56" : "w-[calc(260px-1rem)]"}`}
@@ -1086,12 +1104,12 @@ function Sidebar({
                 type="button"
                 aria-label={`Account menu for ${userName}`}
                 {...props}
-                className={`flex min-h-10 items-center gap-2.5 rounded-lg p-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent ${
+                className={`flex h-9 items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-nav-hover focus-visible:outline-2 focus-visible:outline-accent max-md:h-11 ${
                   collapsed ? "justify-center" : "w-full"
                 }`}
               >
                 <span className="relative shrink-0">
-                  <Avatar name={userName} size={26} />
+                  <Avatar name={userName} size={24} />
                   <span
                     className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-nav ${isOnline !== false ? "bg-success" : "bg-warning"}`}
                     aria-hidden
@@ -1108,6 +1126,7 @@ function Sidebar({
             )}
           />
         </div>
+        {syncState && <SyncStatusIndicator state={syncState} iconOnly />}
       </div>
 
       {/* Folder context menu */}

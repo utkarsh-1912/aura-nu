@@ -8,9 +8,10 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, CalendarDays, CheckSquare, ExternalLink, Mic, Plug, RefreshCw, Users } from "lucide-react";
-import { Alert, Badge, Button, EmptyState, IconButton, LogoMark, PageHeader, Panel, Sheet, Skeleton } from "../ui";
+import { CalendarDays, CheckSquare, ExternalLink, Mic, Plug, RefreshCw, Users } from "lucide-react";
+import { Alert, Badge, Button, IconButton, Panel, Sheet, Skeleton } from "../ui";
 import { WORKSPACE_HOME } from "../components/org/OrgShell";
+import { PAGE_BODY, PageBar, SectionBar } from "../components/org/PageBar";
 import { createIntegrationsApi, describeError, type IntegrationsApi } from "../features/integrations/api";
 import type { CalendarEvent, UpcomingCalendar } from "../features/integrations/types";
 import { MeetingNoteView, MeetingRecorder, meetingsApi as defaultMeetingsApi, type MeetingsApi, type MeetingSummaryView } from "../features/meetings";
@@ -102,16 +103,22 @@ function recordingBadge(m: MeetingSummaryView) {
 function Section({ title, icon, children, action }: { title: string; icon: React.ReactNode; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <Panel className="overflow-hidden p-0">
-      <div className="flex h-11 items-center justify-between gap-2 border-b border-line px-4">
-        <h2 className="flex items-center gap-2 text-[14px] font-medium text-fg"><span className="text-fg-muted" aria-hidden>{icon}</span>{title}</h2>
-        {action}
-      </div>
+      <SectionBar title={title} icon={icon} actions={action} />
       {children}
     </Panel>
   );
 }
+/** One-line empty / not-set-up state for a section (replaces the tall centred EmptyState). */
+function Empty({ title, description, action }: { title: string; description?: string; action?: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3">
+      <p className="min-w-0 flex-1 text-[13px] text-fg-muted"><span className="font-medium text-fg">{title}.</span>{description ? ` ${description}` : ""}</p>
+      {action}
+    </div>
+  );
+}
 const rows = (n: number) => (
-  <div className="flex flex-col gap-2 p-4">{Array.from({ length: n }, (_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+  <div className="flex flex-col gap-2 p-3">{Array.from({ length: n }, (_, i) => <Skeleton key={i} className="h-8 w-full" />)}</div>
 );
 
 type HubPanel =
@@ -194,23 +201,23 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
   const failedSources = cal?.sources.filter((s) => !s.ok) ?? [];
   const goIntegrations = <Button size="sm" variant="secondary" leadingIcon={<Plug size={13} />} onClick={() => navigate("/integrations")}>Open Integrations</Button>;
   let upcoming: React.ReactNode;
-  if (calError) upcoming = <div className="p-4"><Alert tone="danger" title="Could not load your calendar" action={<Button size="sm" onClick={() => void loadCalendar()}>Retry</Button>}>{calError}</Alert></div>;
+  if (calError) upcoming = <div className="p-2"><Alert tone="danger" title="Could not load your calendar" action={<Button size="sm" onClick={() => void loadCalendar()}>Retry</Button>}>{calError}</Alert></div>;
   else if (!cal) upcoming = rows(3);
   else if (cal.status === "requires_setup") {
     const missing = [...new Set(cal.connectors.flatMap((c) => c.missingEnv))];
     upcoming = (
-      <EmptyState icon={<CalendarDays size={18} />} title="Calendars are not set up on this server"
+      <Empty title="Calendars are not set up on this server"
         description={`An administrator needs to configure Google Calendar or Microsoft 365. Missing: ${missing.join(", ")}.`} action={goIntegrations} />
     );
   } else if (cal.status === "not_connected") {
     const names = cal.connectors.filter((c) => c.available).map((c) => c.name).join(" or ");
-    upcoming = <EmptyState icon={<CalendarDays size={18} />} title="Connect a calendar" description={`Connect ${names} to see your upcoming meetings here and start notes from them.`} action={goIntegrations} />;
+    upcoming = <Empty title="Connect a calendar" description={`Connect ${names} to see your upcoming meetings here and start notes from them.`} action={goIntegrations} />;
   } else {
     const visible = cal.events.filter((e) => endMs(e) > now);
     upcoming = (
       <>
         {failedSources.length > 0 && (
-          <div className="flex flex-col gap-2 p-4 pb-0">
+          <div className="flex flex-col gap-2 p-2 pb-0">
             {failedSources.map((s) => (
               <Alert key={s.connectionId} tone={s.code === "needs_reauth" || s.code === "insufficient_scope" ? "warning" : "danger"} title={`${s.label}${s.account ? ` (${s.account})` : ""} could not be read`} action={goIntegrations}>
                 {s.message ?? s.code}
@@ -219,7 +226,7 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
           </div>
         )}
         {visible.length === 0 ? (
-          cal.status === "error" ? null : <EmptyState icon={<CalendarDays size={18} />} title={`No meetings in the next ${HOURS} hours`} description={`Checked ${cal.sources.filter((s) => s.ok).map((s) => s.label).join(", ")}.`} />
+          cal.status === "error" ? null : <Empty title={`No meetings in the next ${HOURS} hours`} description={`Checked ${cal.sources.filter((s) => s.ok).map((s) => s.label).join(", ")}.`} />
         ) : (
           <ul className="divide-y divide-line">
             {visible.map((e) => {
@@ -227,7 +234,7 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
               const people = e.attendees.filter((a) => a.response !== "declined");
               const existing = findNoteForEvent(notes, e.id);
               return (
-                <li key={e.id} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center">
+                <li key={e.id} className="flex items-center gap-2 px-3 py-2">
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex min-w-0 items-center gap-2">
                       <span className="truncate text-[13px] font-medium text-fg">{e.title}</span>
@@ -248,9 +255,9 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
                       )}
                     </div>
                   </div>
-                  <div className="flex shrink-0 gap-2">
-                    <Button size="sm" variant="secondary" onClick={() => startNotes(e)}>{existing ? "Open notes" : "Start notes"}</Button>
-                    <Button size="sm" variant="ghost" leadingIcon={<Mic size={13} />} onClick={() => startRecording(e)}>Record</Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <IconButton label={`Record ${e.title}`} size="sm" onClick={() => startRecording(e)} className="max-md:!h-10 max-md:!w-10"><Mic size={14} /></IconButton>
+                    <Button size="sm" variant="secondary" onClick={() => startNotes(e)} className="max-md:h-10">{existing ? "Open notes" : "Start notes"}</Button>
                   </div>
                 </li>
               );
@@ -263,9 +270,9 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
 
   // ── recordings ────────────────────────────────────────────────────────
   let recordings: React.ReactNode;
-  if (recError) recordings = <div className="p-4"><Alert tone="danger" title="Could not load recordings" action={<Button size="sm" onClick={() => void loadRecordings()}>Retry</Button>}>{recError}</Alert></div>;
+  if (recError) recordings = <div className="p-2"><Alert tone="danger" title="Could not load recordings" action={<Button size="sm" onClick={() => void loadRecordings()}>Retry</Button>}>{recError}</Alert></div>;
   else if (!recs) recordings = rows(2);
-  else if (!recs.length) recordings = <EmptyState icon={<Mic size={18} />} title="No recordings yet" description="Record a meeting from this device. No bot joins the call." action={<Button size="sm" onClick={() => setPanel({ mode: "record" })}>Record meeting</Button>} />;
+  else if (!recs.length) recordings = <Empty title="No recordings yet" description="Record a meeting from this device. No bot joins the call." action={<Button size="sm" onClick={() => setPanel({ mode: "record" })}>Record meeting</Button>} />;
   else {
     const recent = [...recs].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 20);
     recordings = (
@@ -273,7 +280,7 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
         {recent.map((m) => (
           <li key={m.id}>
             <button type="button" onClick={() => setPanel({ mode: "view", id: m.id })}
-              className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+              className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[13px] font-medium text-fg">{m.title || "Untitled meeting"}</div>
                 <div className="text-[12px] text-fg-muted">{new Date(m.createdAt).toLocaleString()} · {fmtDuration(m.durationMs)}</div>
@@ -289,13 +296,13 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
   // ── action items ──────────────────────────────────────────────────────
   const today = new Date(now).toISOString().slice(0, 10);
   const items: React.ReactNode = actionItems.length === 0 ? (
-    <EmptyState icon={<CheckSquare size={18} />} title="No open action items" description='Unchecked items under "Action items" in notes tagged #meeting show up here.' />
+    <Empty title="No open action items" description='Unchecked items under "Action items" in notes tagged #meeting show up here.' />
   ) : (
     <ul className="divide-y divide-line">
       {actionItems.slice(0, 100).map((a: OpenActionItem) => (
         <li key={a.id}>
           <button type="button" onClick={() => openNote({ id: a.noteId, workspaceId: a.workspaceId })}
-            className="flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+            className="flex w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
             <span className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded-sm border border-line-strong" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] text-fg">{a.text}</span>
@@ -310,25 +317,21 @@ export default function MeetingsPage({ userEmail, integrationsApi, meetingsApi =
 
   return (
     <div className="flex min-h-full flex-col bg-surface">
-      <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 sm:px-4">
-        <IconButton label="Back to workspace" onClick={() => navigate(WORKSPACE_HOME)} className="h-10 w-10 sm:h-8 sm:w-8"><ArrowLeft size={16} /></IconButton>
-        <LogoMark size={20} />
-        <span className="text-[13px] font-medium text-fg">Meetings</span>
-      </header>
-      <PageHeader
+      <PageBar
         title="Meetings"
-        description="Upcoming meetings from your calendars, your recordings, and the action items still open."
-        actions={<>
-          <Button variant="ghost" size="sm" leadingIcon={<RefreshCw size={13} />} onClick={refreshAll}>Refresh</Button>
-          <Button size="sm" leadingIcon={<Mic size={13} />} onClick={() => setPanel({ mode: "record" })}>Record meeting</Button>
-        </>}
+        back={WORKSPACE_HOME}
+        actions={<Button size="sm" variant="primary" leadingIcon={<Mic size={13} />} onClick={() => setPanel({ mode: "record" })} className="max-md:h-10">Record<span className="max-sm:hidden">&nbsp;meeting</span></Button>}
+        menu={[
+          { id: "refresh", label: "Refresh", icon: <RefreshCw size={13} />, onSelect: refreshAll },
+          { id: "integrations", label: "Calendar connections", icon: <Plug size={13} />, onSelect: () => navigate("/integrations") },
+        ]}
       />
-      <div className="flex flex-col gap-4 px-4 py-5 sm:px-6">
+      <div className={`${PAGE_BODY} flex flex-col gap-3`}>
         {toast && <Alert tone="info" title="Notes started" action={<Button size="sm" variant="ghost" onClick={() => setToast(null)}>Dismiss</Button>}>{toast}</Alert>}
-        <Section title={`Upcoming (next ${HOURS} hours)`} icon={<CalendarDays size={15} />}>{upcoming}</Section>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Section title="Recent recordings" icon={<Mic size={15} />}>{recordings}</Section>
-          <Section title="Open action items" icon={<CheckSquare size={15} />} action={actionItems.length ? <Badge tone="neutral">{actionItems.length}</Badge> : undefined}>{items}</Section>
+        <Section title={`Upcoming (next ${HOURS} hours)`} icon={<CalendarDays size={14} />}>{upcoming}</Section>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <Section title="Recent recordings" icon={<Mic size={14} />}>{recordings}</Section>
+          <Section title="Open action items" icon={<CheckSquare size={14} />} action={actionItems.length ? <span className="text-[12px] text-fg-subtle tabular-nums">{actionItems.length}</span> : undefined}>{items}</Section>
         </div>
       </div>
 

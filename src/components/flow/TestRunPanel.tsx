@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Play, Square, Check, X, ChevronDown, ChevronRight, History, Clock } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Play, Square, Check, X, ChevronDown, ChevronRight, ChevronUp, History, Clock } from "lucide-react";
 import type { NoteRef, RunRecord, StepRecord } from "../../flow/types";
 import { Badge, Button, Checkbox, EmptyState, Field, Input, Segmented, Select, Textarea, cn } from "../../ui";
 import type { BadgeTone } from "../../ui";
@@ -41,13 +41,40 @@ export default function TestRunPanel(p: Props) {
   const [tab, setTab] = useState<"run" | "history">("run");
   const diffs = p.steps.flatMap((s) => (s.diffs ?? []).map((d) => ({ ...d, step: s.nodeId })));
   const canCancel = p.run && (p.run.status === "running" || p.run.status === "paused_approval");
+  // Collapsed to one bar until there is something to show, so the canvas keeps the space.
+  const [expanded, setExpanded] = useState(false);
+  const runId = p.run?.id;
+  useEffect(() => { if (runId) setExpanded(true); }, [runId]);
+  const waiting = p.steps.filter((s) => s.status === "waiting" && s.approval).length;
 
   return (
-    <section aria-label="Test run" className="flex max-h-[60vh] shrink-0 flex-col border-t border-line bg-sidebar md:h-80 md:flex-row">
-      <div className="flex shrink-0 flex-col gap-2 overflow-y-auto border-b border-line p-3 md:w-72 md:border-b-0 md:border-r">
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <h2 className="text-[13px] font-medium text-fg">Test run</h2>
-        </div>
+    <section aria-label="Test run" className="flex shrink-0 flex-col border-t border-line bg-sidebar">
+      <div className="flex h-9 shrink-0 items-center gap-2 px-2">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="test-run-body"
+          onClick={() => setExpanded((e) => !e)}
+          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-[13px] font-medium text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent max-md:h-10"
+        >
+          {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronUp size={14} aria-hidden />}
+          Test run
+        </button>
+        {p.run && <Badge tone={STATUS_TONE[p.run.status] ?? "neutral"}>{p.run.status}</Badge>}
+        {waiting > 0 && <Badge tone="warning">{waiting} waiting for approval</Badge>}
+        {p.run && (
+          <span className="hidden truncate font-mono text-[11px] text-fg-muted sm:inline">
+            {p.run.dryRun ? "dry-run · " : ""}{p.run.usage.steps} steps · {p.run.usage.tokens} tokens · {Math.round(p.run.usage.activeMs)}ms
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-1">
+          {!expanded && <span className="hidden text-[12px] text-fg-subtle md:inline">{p.history.length} past run{p.history.length === 1 ? "" : "s"}</span>}
+          {canCancel && <Button size="sm" variant="ghost" className="text-danger max-md:h-10" onClick={p.onCancel} leadingIcon={<Square size={12} />}>Cancel</Button>}
+        </span>
+      </div>
+      {expanded && (
+    <div id="test-run-body" className="flex max-h-[55vh] min-h-0 flex-col border-t border-line md:h-64 md:flex-row">
+      <div className="flex shrink-0 flex-col gap-2 overflow-y-auto border-b border-line p-2.5 md:w-72 md:border-b-0 md:border-r">
         {p.notes && (
           <Field label="Run on" hint={p.sourceId && p.sourceId !== "sample" ? "One of your notes. Live runs write to your notes." : "Test input below. Runs in a sandbox; nothing is saved."}>
             {(f) => (
@@ -68,14 +95,11 @@ export default function TestRunPanel(p: Props) {
           {(f) => <Input {...f} size="sm" readOnly={!!p.sourceId && p.sourceId !== "sample"} value={p.sampleNote.tags.join(", ")} onChange={(e) => p.onSampleChange({ ...p.sampleNote, tags: e.target.value.split(",").map((t) => t.trim()).filter(Boolean) })} placeholder="tags, comma separated" />}
         </Field>
         <Checkbox checked={dry} onChange={setDry} label="Dry run (propose diffs, write nothing)" />
-        <div className="flex gap-2">
-          <Button variant="primary" className="h-10 flex-1 sm:h-8" loading={p.busy} disabled={p.busy} onClick={() => p.onRun(dry)} leadingIcon={<Play size={13} />}>Run</Button>
-          {canCancel && <Button variant="secondary" className="h-10 text-danger sm:h-8" onClick={p.onCancel} leadingIcon={<Square size={12} />}>Cancel</Button>}
-        </div>
+        <Button variant="primary" className="h-10 sm:h-8" loading={p.busy} disabled={p.busy} onClick={() => p.onRun(dry)} leadingIcon={<Play size={13} />}>Run</Button>
       </div>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line p-2">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1.5">
           <Segmented<"run" | "history">
             size="sm"
             value={tab}
@@ -85,12 +109,6 @@ export default function TestRunPanel(p: Props) {
               { id: "history", label: `History (${p.history.length})`, icon: <History size={12} /> },
             ]}
           />
-          {p.run && (
-            <span className="ml-auto flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-fg-muted">
-              <Badge tone={STATUS_TONE[p.run.status] ?? "neutral"}>{p.run.status}</Badge>
-              {p.run.dryRun ? "dry-run · " : ""}{p.run.usage.steps} steps · {p.run.usage.tokens} tokens · {Math.round(p.run.usage.activeMs)}ms
-            </span>
-          )}
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2">
           {tab === "history" && (p.history.length === 0 ? (
@@ -158,6 +176,8 @@ export default function TestRunPanel(p: Props) {
           ))}
         </div>
       </div>
+    </div>
+      )}
     </section>
   );
 }

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   FileText, Pin, CheckCircle2, Calendar as CalendarIcon, Plus, Trash2, Share2, Copy, Move, MoreHorizontal,
-  Upload, Workflow, Sparkles, RefreshCw, Activity as ActivityIcon, Cloud, CloudOff,
+  Upload, Workflow, RefreshCw, Activity as ActivityIcon, Cloud, CloudOff, ArrowRight, Gauge,
 } from "lucide-react";
-import { Button, IconButton, Input, Field, Select, Dialog, Menu, Badge, EmptyState, PageHeader, Stat, DataTable, cn } from "../ui";
-import type { Column, MenuEntry } from "../ui";
-import { Card, InlineEmpty, timeAgo } from "./dashboard/parts";
+import { Button, IconButton, Input, Field, Select, Dialog, Menu, Badge, cn } from "../ui";
+import type { MenuEntry } from "../ui";
+import { Card, InlineEmpty, StatCell, timeAgo } from "./dashboard/parts";
 import { UsageSummary } from "./ai/UsageSummary";
 import { useAiUsage } from "./ai/usage";
 import { auth } from "../firebase";
@@ -172,46 +172,6 @@ export default function Dashboard({
     return items;
   };
 
-  const noteColumns: Column<Note>[] = [
-    {
-      key: "title",
-      header: "Title",
-      render: (n) => (
-        <span className="flex min-w-0 items-center gap-2">
-          <FileText size={14} className="shrink-0 text-fg-subtle" aria-hidden />
-          <span className="truncate font-medium">{n.title || "Untitled"}</span>
-          {n.isPinned && <Pin size={11} className="shrink-0 text-fg-subtle" aria-label="Pinned" />}
-          {n.isShared && <Share2 size={11} className="shrink-0 text-fg-subtle" aria-label="Shared" />}
-        </span>
-      ),
-      className: "max-w-0 w-full",
-    },
-    { key: "folder", header: "Folder", render: (n) => <span className="text-fg-muted">{n.folder || "-"}</span>, hideOnMobile: true, className: "whitespace-nowrap" },
-    { key: "updated", header: "Updated", render: (n) => <span className="text-fg-muted">{timeAgo(n.updatedAt)}</span>, align: "right", className: "whitespace-nowrap" },
-    {
-      key: "actions",
-      header: "",
-      className: "w-10 px-1",
-      render: (n) => {
-        const menu = noteMenu(n);
-        if (!menu.length) return null;
-        return (
-          <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-            <Menu
-              align="end"
-              items={menu}
-              trigger={({ props }) => (
-                <IconButton label={`Actions for ${n.title || "note"}`} size="sm" {...props} className="max-md:!h-10 max-md:!w-10">
-                  <MoreHorizontal size={15} />
-                </IconButton>
-              )}
-            />
-          </span>
-        );
-      },
-    },
-  ];
-
   const syncLabel = !online
     ? { tone: "warning" as const, text: "Offline", detail: "Edits are saved on this device and will sync when you reconnect." }
     : syncStatus === "syncing"
@@ -224,70 +184,109 @@ export default function Dashboard({
             ? { tone: "success" as const, text: pendingChanges ? "Pending" : "Up to date", detail: pendingChanges ? "Changes are queued for upload." : "All changes are saved to the server." }
             : { tone: "neutral" as const, text: "Online", detail: "Connected to the network." };
 
+  const headerMenu: MenuEntry[] = [
+    ...(onOpenImport ? [{ id: "import", label: "Import notes", icon: <Upload size={13} />, onSelect: onOpenImport }] : []),
+    ...(onStartWorkflow ? [{ id: "workflow", label: "Start a workflow", icon: <Workflow size={13} />, onSelect: onStartWorkflow }] : []),
+  ];
+  const subtitle = displayName ? `${displayName}${activeWorkspace?.role ? ` · ${activeWorkspace.role}` : ""}` : "";
+
   return (
     <div id="dashboard-view-panel" className="h-full flex-grow overflow-y-auto bg-surface text-fg">
-      <PageHeader
-        title={activeWorkspace?.name || "Home"}
-        description={displayName ? `Signed in as ${displayName}${activeWorkspace?.role ? ` · ${activeWorkspace.role}` : ""}` : undefined}
-        actions={
-          <>
-            {onOpenImport && (
-              <Button variant="secondary" leadingIcon={<Upload size={14} />} onClick={onOpenImport} className="max-md:!h-10">
-                Import
-              </Button>
-            )}
-            {onStartWorkflow && (
-              <Button variant="secondary" leadingIcon={<Workflow size={14} />} onClick={onStartWorkflow} className="max-md:!h-10">
-                Start a workflow
-              </Button>
-            )}
-            <Button variant="primary" leadingIcon={<Plus size={14} />} disabled={!can("create")} onClick={newNote} className="max-md:!h-10">
-              New note
-            </Button>
-          </>
-        }
-      />
+      {/* Compact header: workspace and who is signed in on one line; New note plus a menu for the rest. */}
+      <header className="flex h-12 items-center justify-between gap-3 border-b border-line px-4 md:px-6">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h1 className="truncate text-[15px] font-semibold tracking-tight text-fg">{activeWorkspace?.name || "Home"}</h1>
+          {subtitle && <p className="truncate text-[12px] text-fg-muted max-sm:hidden" title={`Signed in as ${subtitle}`}>{subtitle}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button size="sm" variant="primary" leadingIcon={<Plus size={13} />} disabled={!can("create")} onClick={newNote} className="max-md:!h-10">
+            New note
+          </Button>
+          {headerMenu.length > 0 && (
+            <Menu
+              align="end"
+              items={headerMenu}
+              trigger={({ props }) => (
+                <IconButton {...props} size="sm" label="More actions" className="max-md:!h-10 max-md:!w-10">
+                  <MoreHorizontal size={15} />
+                </IconButton>
+              )}
+            />
+          )}
+        </div>
+      </header>
 
-      <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 md:px-6">
-        <section aria-label="Workspace summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat label="Notes" value={workspaceNotes.length.toLocaleString()} />
-          <Stat label="Open tasks" value={openTasks.length.toLocaleString()} />
-          <Stat label="Pinned" value={pinnedCount.toLocaleString()} />
-          <Stat label="Shared" value={sharedCount.toLocaleString()} />
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-4 md:px-6">
+        {/* One dense strip instead of four separate tiles. */}
+        <section aria-label="Workspace summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
+          <StatCell className="bg-panel" label="Notes" value={workspaceNotes.length.toLocaleString()} />
+          <StatCell className="bg-panel" label="Open tasks" value={openTasks.length.toLocaleString()} />
+          <StatCell className="bg-panel" label="Pinned" value={pinnedCount.toLocaleString()} />
+          <StatCell className="bg-panel" label="Shared" value={sharedCount.toLocaleString()} />
         </section>
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <div className="flex min-w-0 flex-col gap-6 lg:col-span-2">
-            <section aria-labelledby="dash-recent" className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h2 id="dash-recent" className="text-[14px] font-semibold text-fg">Recent notes</h2>
-                {recentNotes[0] && (
-                  <Button size="sm" variant="ghost" onClick={() => setActiveNoteId(recentNotes[0].id)}>
-                    Continue last note
-                  </Button>
-                )}
-              </div>
-              <DataTable
-                caption="Recently updated notes"
-                columns={noteColumns}
-                rows={recentNotes}
-                rowKey={(n) => n.id}
-                onRowClick={(n) => setActiveNoteId(n.id)}
-                empty={
-                  <EmptyState
-                    icon={<FileText size={18} />}
-                    title="No notes in this workspace"
-                    description="Create a note or import existing documents to get started."
-                    action={
-                      <div className="flex gap-2">
-                        <Button variant="primary" size="sm" disabled={!can("create")} onClick={newNote}>New note</Button>
-                        {onOpenImport && <Button size="sm" onClick={onOpenImport}>Import</Button>}
-                      </div>
-                    }
-                  />
-                }
-              />
-            </section>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
+            <Card
+              title="Recent notes"
+              icon={<FileText size={14} />}
+              bodyClassName="p-1"
+              right={recentNotes[0] && (
+                <Button size="sm" variant="ghost" trailingIcon={<ArrowRight size={12} />} onClick={() => setActiveNoteId(recentNotes[0].id)} className="-mr-1.5 max-md:!h-10">
+                  Continue last note
+                </Button>
+              )}
+            >
+              {recentNotes.length === 0 ? (
+                <div className="px-2 py-1.5">
+                  <InlineEmpty
+                    action={onOpenImport && <Button size="sm" variant="secondary" leadingIcon={<Upload size={13} />} onClick={onOpenImport}>Import</Button>}
+                  >
+                    No notes in this workspace yet. Create one or import existing documents.
+                  </InlineEmpty>
+                </div>
+              ) : (
+                <ul aria-label="Recently updated notes">
+                  {recentNotes.map((n) => {
+                    const menu = noteMenu(n);
+                    return (
+                      <li key={n.id} className="group flex items-center gap-1 rounded-md hover:bg-hover">
+                        <button
+                          type="button"
+                          onClick={() => setActiveNoteId(n.id)}
+                          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[13px] focus-visible:outline-2 focus-visible:outline-accent max-md:h-11"
+                        >
+                          <FileText size={14} className="shrink-0 text-fg-subtle" aria-hidden />
+                          <span className="truncate font-medium text-fg">{n.title || "Untitled"}</span>
+                          {n.isPinned && <Pin size={11} className="shrink-0 text-fg-subtle" aria-label="Pinned" />}
+                          {n.isShared && <Share2 size={11} className="shrink-0 text-fg-subtle" aria-label="Shared" />}
+                          <span className="ml-auto flex shrink-0 items-center gap-3 pl-2 text-[12px] text-fg-muted">
+                            {n.folder && <span className="max-w-[140px] truncate max-sm:hidden">{n.folder}</span>}
+                            <span className="w-14 text-right tabular-nums">{timeAgo(n.updatedAt)}</span>
+                          </span>
+                        </button>
+                        {menu.length > 0 && (
+                          <Menu
+                            align="end"
+                            items={menu}
+                            trigger={({ props }) => (
+                              <IconButton
+                                label={`Actions for ${n.title || "note"}`}
+                                size="sm"
+                                {...props}
+                                className="mr-0.5 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:aria-expanded:opacity-100 max-md:!h-10 max-md:!w-10"
+                              >
+                                <MoreHorizontal size={15} />
+                              </IconButton>
+                            )}
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </Card>
 
             <Card title="Recent activity" icon={<ActivityIcon size={14} />}>
               {recentActivities.length === 0 ? (
@@ -295,9 +294,9 @@ export default function Dashboard({
               ) : (
                 <ul className="divide-y divide-line">
                   {recentActivities.map((a) => (
-                    <li key={a.id} className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                    <li key={a.id} className="flex items-start justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
                       <p className="min-w-0 break-words text-[13px] text-fg">{a.text}</p>
-                      <span className="shrink-0 text-[12px] text-fg-subtle">{timeAgo(a.timestamp)}</span>
+                      <span className="shrink-0 text-[12px] tabular-nums text-fg-subtle">{timeAgo(a.timestamp)}</span>
                     </li>
                   ))}
                 </ul>
@@ -305,15 +304,15 @@ export default function Dashboard({
             </Card>
           </div>
 
-          <div className="flex min-w-0 flex-col gap-6">
-            <Card title="Open tasks" icon={<CheckCircle2 size={14} />} right={openTasks.length ? `${openTasks.length} open` : undefined}>
+          <div className="flex min-w-0 flex-col gap-4">
+            <Card title="Open tasks" icon={<CheckCircle2 size={14} />} right={openTasks.length ? `${openTasks.length} open` : undefined} bodyClassName="p-1.5">
               {workspaceReminders.length === 0 ? (
-                <InlineEmpty icon={<CalendarIcon size={16} />}>No tasks yet. Add one below.</InlineEmpty>
+                <div className="px-1.5"><InlineEmpty icon={<CalendarIcon size={14} />}>No tasks yet.</InlineEmpty></div>
               ) : (
-                <ul className="max-h-72 space-y-0.5 overflow-y-auto">
+                <ul className="max-h-72 overflow-y-auto">
                   {[...openTasks, ...workspaceReminders.filter((r) => r.completed)].map((rem) => (
-                    <li key={rem.id} className="flex items-center justify-between gap-2 rounded-md px-1 hover:bg-hover">
-                      <label className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 max-md:min-h-10">
+                    <li key={rem.id} className="group flex items-center justify-between gap-1 rounded-md px-1.5 hover:bg-hover">
+                      <label className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 py-1 max-md:min-h-10">
                         <input
                           type="checkbox"
                           checked={rem.completed}
@@ -322,40 +321,46 @@ export default function Dashboard({
                         />
                         <span className={cn("break-words text-[13px]", rem.completed ? "text-fg-subtle line-through" : "text-fg")}>{rem.text}</span>
                       </label>
-                      <IconButton label={`Delete task ${rem.text}`} size="sm" onClick={() => onDeleteReminder(rem.id)} className="max-md:!h-10 max-md:!w-10 hover:!text-danger">
+                      <IconButton label={`Delete task ${rem.text}`} size="sm" onClick={() => onDeleteReminder(rem.id)} className="hover:!text-danger md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 max-md:!h-10 max-md:!w-10">
                         <Trash2 size={13} />
                       </IconButton>
                     </li>
                   ))}
                 </ul>
               )}
-              <form onSubmit={submitReminder} className="mt-3 flex gap-2 border-t border-line pt-3">
+              <form onSubmit={submitReminder} className="mt-1 flex gap-1.5 border-t border-line px-0.5 pt-1.5">
                 <div className="flex-1">
                   <Input aria-label="New task" placeholder="Add a task" value={newReminderText} onChange={(e) => setNewReminderText(e.target.value)} />
                 </div>
-                <IconButton type="submit" label="Add task" variant="primary" disabled={!newReminderText.trim()} className="max-md:!h-10 max-md:!w-10">
+                <IconButton type="submit" label="Add task" variant="secondary" disabled={!newReminderText.trim()} className="max-md:!h-10 max-md:!w-10">
                   <Plus size={14} />
                 </IconButton>
               </form>
             </Card>
 
+            {/* AI usage and sync status share one card. */}
             <Card
-              title="AI usage"
-              icon={<Sparkles size={14} />}
+              title="Usage and sync"
+              icon={<Gauge size={14} />}
               right={
-                <IconButton label="Refresh AI usage" size="sm" onClick={refreshUsage}>
+                <IconButton label="Refresh AI usage" size="sm" onClick={refreshUsage} className="-mr-1.5 max-md:!h-10 max-md:!w-10">
                   <RefreshCw size={13} />
                 </IconButton>
               }
             >
               <UsageSummary state={usage} onRetry={refreshUsage} />
-            </Card>
-
-            <Card title="Sync" icon={online ? <Cloud size={14} /> : <CloudOff size={14} />} right={<Badge tone={syncLabel.tone}>{syncLabel.text}</Badge>}>
-              <p className="text-[13px] text-fg-muted">{syncLabel.detail}</p>
-              {typeof pendingChanges === "number" && pendingChanges > 0 && (
-                <p className="mt-1 text-[12px] text-fg-subtle tabular-nums">{pendingChanges.toLocaleString()} change{pendingChanges === 1 ? "" : "s"} waiting to upload</p>
-              )}
+              <div className="mt-3 flex items-start gap-2 border-t border-line pt-3">
+                <span className="mt-0.5 flex text-fg-subtle" aria-hidden>{online ? <Cloud size={14} /> : <CloudOff size={14} />}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center justify-between gap-2 text-[13px] text-fg">
+                    Sync <Badge tone={syncLabel.tone}>{syncLabel.text}</Badge>
+                  </p>
+                  <p className="text-[12px] text-fg-muted">{syncLabel.detail}</p>
+                  {typeof pendingChanges === "number" && pendingChanges > 0 && (
+                    <p className="text-[12px] text-fg-subtle tabular-nums">{pendingChanges.toLocaleString()} change{pendingChanges === 1 ? "" : "s"} waiting to upload</p>
+                  )}
+                </div>
+              </div>
             </Card>
           </div>
         </div>

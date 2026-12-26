@@ -26,7 +26,7 @@ export default function SmartFoldersSection({ smartFolders, notes, folders, acti
   const counts = useMemo(() => new Map(smartFolders.map((f) => [f.id, evaluateSmartFolder(f.rule, live).length])), [smartFolders, live]);
 
   return (
-    <div id="smart-folders-section" className="mt-3">
+    <div id="smart-folders-section" className="mt-2.5">
       <SectionLabel
         label="Smart folders"
         open={open}
@@ -46,7 +46,7 @@ export default function SmartFoldersSection({ smartFolders, notes, folders, acti
               const id = SMART_PREFIX + f.id;
               const on = activeFolder === id;
               return (
-                <div key={f.id} className={cn("group flex h-9 items-center rounded-lg pr-1 transition-colors duration-150 max-md:h-10", on ? "bg-nav-selected" : "hover:bg-nav-hover")}>
+                <div key={f.id} className={cn("group flex h-[30px] items-center rounded-md pr-0.5 transition-colors duration-150 max-md:h-10", on ? "bg-nav-selected" : "hover:bg-nav-hover")}>
                   <button
                     type="button"
                     aria-current={on ? "page" : undefined}

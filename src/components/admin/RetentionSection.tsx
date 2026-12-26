@@ -3,6 +3,8 @@ import { Alert, Badge, Button, Dialog, Field, Input, Panel } from "../../ui";
 import { ErrorAlert } from "../org/OrgShell";
 import { describeError, formatDate, useResource } from "../org/orgApi";
 import { SectionHeader, useAdmin } from "./common";
+import { MoreMenu } from "../org/PageBar";
+import { Trash2 } from "lucide-react";
 import { MIN_AUDIT_DAYS, governanceApi, governanceKeys, type RetentionCounts, type RetentionPolicy, type RetentionRun } from "./governanceApi";
 
 /** Form state: one string per field; "" means keep forever. */
@@ -147,14 +149,14 @@ export default function RetentionSection() {
   const previewTotal = preview ? COUNT_LABELS.reduce((s, c) => s + preview.totals[c.key], 0) : 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <SectionHeader
         title="Data retention"
-        description="How long this organisation keeps trashed notes, version history, AI data and audit events. Empty fields keep data forever. Data under legal hold is never purged."
+        description="How long trashed notes, versions, AI data and audit events are kept. Empty keeps data forever; legal holds are never purged."
         action={canManage && res.data?.saved ? (
           <>
-            <Button variant="secondary" size="sm" loading={previewing && !confirmOpen} disabled={dirty} onClick={() => void dryRun(false)}>Preview</Button>
-            <Button variant="danger" size="sm" disabled={dirty || previewing} onClick={() => void dryRun(true)}>Run now</Button>
+            <Button variant="secondary" size="sm" loading={previewing && !confirmOpen} disabled={dirty} onClick={() => void dryRun(false)} className="max-md:h-10">Preview</Button>
+            <MoreMenu label="More retention actions" items={[{ id: "run", label: "Run now...", icon: <Trash2 size={13} />, danger: true, disabled: dirty || previewing, onSelect: () => void dryRun(true) }]} />
           </>
         ) : undefined}
       />
@@ -162,7 +164,7 @@ export default function RetentionSection() {
       {res.loading && <Panel className="h-72 animate-pulse" aria-busy="true" />}
 
       {res.data && form && (
-        <Panel className="space-y-5 p-4">
+        <Panel className="space-y-4 p-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
             {res.data.saved
               ? <><Badge tone="success">Active</Badge><span>Updated {formatDate(res.data.updatedAt, true)}{res.data.updatedBy ? ` by ${res.data.updatedBy}` : ""}. Applied daily and when you run it.</span></>
@@ -201,15 +203,15 @@ export default function RetentionSection() {
       )}
 
       {preview && !confirmOpen && (
-        <Panel className="space-y-3 p-4">
-          <h3 className="text-[14px] font-medium text-fg">Preview: what would be deleted now</h3>
+        <Panel className="space-y-2 p-3">
+          <h3 className="text-[13px] font-medium text-fg">Preview: what would be deleted now</h3>
           <Counts run={preview} />
         </Panel>
       )}
 
       {lastRun && (
-        <Panel className="space-y-3 p-4">
-          <h3 className="text-[14px] font-medium text-fg">Last run: deleted {formatDate(lastRun.now, true)}</h3>
+        <Panel className="space-y-2 p-3">
+          <h3 className="text-[13px] font-medium text-fg">Last run: deleted {formatDate(lastRun.now, true)}</h3>
           <Counts run={lastRun} />
         </Panel>
       )}

@@ -5,7 +5,7 @@
  */
 import React, { Suspense, lazy, useState } from "react";
 import { AtSign, Check, ExternalLink } from "lucide-react";
-import { Alert, Button, cn } from "../../ui";
+import { Alert, Button, IconButton, cn } from "../../ui";
 import { formatRelativeTime } from "../board/boardModel";
 import type { MentionItem } from "../comments/api";
 import { sharesApi, type SharedItem } from "../sharing/api";
@@ -58,7 +58,7 @@ export function MentionList({ items, onOpenOwnNote, onMarkRead, onBeforeOpen, cl
         {items.map((m) => {
           const unread = m.readAt === null;
           return (
-            <li key={m.id} className="flex items-start gap-3 py-3">
+            <li key={m.id} className="flex items-start gap-2.5 py-2">
               <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", unread ? "bg-accent" : "bg-transparent")} aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="text-[13px] text-fg">
@@ -73,16 +73,16 @@ export function MentionList({ items, onOpenOwnNote, onMarkRead, onBeforeOpen, cl
                   {formatRelativeTime(new Date(m.createdAt).toISOString())}
                   {!m.noteId && m.ownerEmail ? ` · shared by ${m.ownerEmail}` : ""}
                 </p>
-                <div className="mt-2 flex gap-1.5">
-                  <Button size="sm" variant="secondary" leadingIcon={<ExternalLink size={13} />} loading={busy === m.id} onClick={() => void open(m)}>
-                    Open note
-                  </Button>
-                  {unread && (
-                    <Button size="sm" variant="ghost" leadingIcon={<Check size={13} />} onClick={() => void Promise.resolve(onMarkRead([m.id])).catch(() => setError("Could not mark it read."))}>
-                      Mark read
-                    </Button>
-                  )}
-                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {unread && (
+                  <IconButton label="Mark read" size="sm" className="max-md:!h-10 max-md:!w-10" onClick={() => void Promise.resolve(onMarkRead([m.id])).catch(() => setError("Could not mark it read."))}>
+                    <Check size={14} />
+                  </IconButton>
+                )}
+                <Button size="sm" variant="secondary" leadingIcon={<ExternalLink size={13} />} loading={busy === m.id} onClick={() => void open(m)} className="max-md:h-10">
+                  Open
+                </Button>
               </div>
             </li>
           );

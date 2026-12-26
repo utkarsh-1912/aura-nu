@@ -134,10 +134,13 @@ export function DataTable<T>({
   onRowClick,
   caption,
   className,
+  dense,
 }: {
   columns: Column<T>[];
   rows: T[];
   rowKey: (row: T) => string;
+  /** Shorter rows (36px) for dense admin tables. */
+  dense?: boolean;
   empty?: React.ReactNode;
   loading?: boolean;
   onRowClick?: (row: T) => void;
@@ -171,7 +174,7 @@ export function DataTable<T>({
             ? Array.from({ length: 4 }).map((_, i) => (
                 <tr key={`sk${i}`} className="border-b border-line last:border-0">
                   {columns.map((c) => (
-                    <td key={c.key} className={cn("h-11 px-3", c.hideOnMobile && "max-sm:hidden")}>
+                    <td key={c.key} className={cn(dense ? "h-9 px-3" : "h-11 px-3", c.hideOnMobile && "max-sm:hidden")}>
                       <div className="h-3 w-2/3 animate-pulse rounded bg-hover" />
                     </td>
                   ))}
@@ -191,7 +194,7 @@ export function DataTable<T>({
                   {columns.map((c) => (
                     <td
                       key={c.key}
-                      className={cn("h-11 px-3 text-fg", c.align === "right" && "text-right tabular-nums", c.hideOnMobile && "max-sm:hidden", c.className)}
+                      className={cn(dense ? "h-9 px-3 text-fg" : "h-11 px-3 text-fg", c.align === "right" && "text-right tabular-nums", c.hideOnMobile && "max-sm:hidden", c.className)}
                     >
                       {c.render(r)}
                     </td>
