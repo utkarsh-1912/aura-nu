@@ -6,7 +6,7 @@ interface StoredNote { id?: unknown; title?: unknown; content?: unknown; workspa
 /** Reads and sanitises the device's note copy for one user.  */
 export function readLocalNotes(email: string, storage: Pick<Storage, "getItem"> | null): { notes: (LinkNote & { workspaceId: string })[]; activeWorkspaceId: string | null } {
   if (!email || !storage) return { notes: [], activeWorkspaceId: null };
-  let raw: unknown = [];
+  let raw: unknown;
   try { raw = JSON.parse(storage.getItem(`aura-notes-backup-${email}`) ?? "[]"); } catch { raw = []; }
   const notes = (Array.isArray(raw) ? raw : [])
     .filter((n: StoredNote) => n && typeof n.id === "string")
@@ -17,7 +17,7 @@ export function readLocalNotes(email: string, storage: Pick<Storage, "getItem"> 
       workspaceId: typeof n.workspaceId === "string" ? n.workspaceId : "",
       isTrashed: n.isTrashed === true,
     }));
-  let activeWorkspaceId: string | null = null;
+  let activeWorkspaceId: string | null;
   try { activeWorkspaceId = storage.getItem(`aura-active-workspace-id-${email}`); } catch { activeWorkspaceId = null; }
   return { notes, activeWorkspaceId };
 }

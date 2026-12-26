@@ -16,7 +16,7 @@ export interface ParsedMarkdown {
   frontmatterError?: string;
 }
 
-const norm = (t: string) => t.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+const norm = (t: string) => t.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 
 export function splitFrontmatter(raw: string): ParsedMarkdown {
   const text = norm(raw);

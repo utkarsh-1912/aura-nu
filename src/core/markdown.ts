@@ -60,6 +60,7 @@ function escAttr(s: string): string {
 
 /** Allow http(s), mailto, tel, relative, #anchors, aura: ; images may also be raster data: URIs. */
 export function isSafeUrl(raw: string, kind: "link" | "image" = "link"): boolean {
+  // eslint-disable-next-line no-control-regex -- strips control characters from untrusted URLs
   const v = decodeEntities(raw).replace(/[\u0000- \u007f-\u009f]+/g, "");
   if (!v) return true;
   const m = /^([a-z][a-z0-9+.-]*):/i.exec(v);
@@ -127,7 +128,7 @@ export function sanitizeHtml(html: string, opts: { maxLength?: number } = {}): s
 
 // -------------------------------------------------------- markdown -> html
 
-const WIKI_RE = /^(!?)\[\[([^\[\]|#\n]+?)(?:#([^\[\]|\n]*))?(?:\|([^\[\]\n]*))?\]\]/;
+const WIKI_RE = /^(!?)\[\[([^[\]|#\n]+?)(?:#([^[\]|\n]*))?(?:\|([^[\]\n]*))?\]\]/;
 
 interface WikiToken extends Tokens.Generic { type: "wikilink"; target: string; heading: string; alias: string; embed: boolean }
 
@@ -303,7 +304,7 @@ function unquote(v: string): string {
 
 /** Parse a small, safe YAML subset: `key: value`, `key: [a, b]`, and `- item` lists. */
 export function parseFrontmatter(src: string): Frontmatter {
-  const text = String(src ?? "").replace(/^﻿/, "");
+  const text = String(src ?? "").replace(/^\uFEFF/, "");
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   if (!m) return { data: {}, body: text };
   const data: Frontmatter["data"] = {};
@@ -329,7 +330,7 @@ export function parseFrontmatter(src: string): Frontmatter {
 }
 
 export function stringifyFrontmatter(data: Record<string, string | string[] | boolean | number | undefined>, body: string): string {
-  const q = (s: string) => (/^[\w .\/-]+$/.test(s) && s !== "true" && s !== "false" ? s : JSON.stringify(s));
+  const q = (s: string) => (/^[\w ./-]+$/.test(s) && s !== "true" && s !== "false" ? s : JSON.stringify(s));
   const lines = Object.entries(data)
     .filter(([, v]) => v !== undefined && v !== "")
     .map(([k, v]) => (Array.isArray(v) ? `${k}: [${v.map(q).join(", ")}]` : `${k}: ${typeof v === "string" ? q(v) : v}`));

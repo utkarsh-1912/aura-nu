@@ -405,7 +405,7 @@ export function attachCollabServer(httpServer: Server, deps: CollabDeps): Collab
   const recheck = async () => {
     for (const room of rooms.values()) {
       for (const conn of [...room.conns]) {
-        let role: ShareRole | null = null;
+        let role: ShareRole | null;
         try {
           role = await deps.access.getRole(conn.email, room.name);
         } catch {

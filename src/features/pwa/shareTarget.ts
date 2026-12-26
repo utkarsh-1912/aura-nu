@@ -30,7 +30,7 @@ export function stashIntent(intent: LaunchIntent, storage: IntentStorage): void 
 }
 /** Reads and clears the pending intent. Expired or malformed values are discarded. */
 export function consumeIntent(storage: IntentStorage, now = Date.now()): LaunchIntent | null {
-  let raw: string | null = null;
+  let raw: string | null;
   try { raw = storage.getItem(INTENT_KEY); storage.removeItem(INTENT_KEY); } catch { return null; }
   if (!raw) return null;
   try {
@@ -92,7 +92,7 @@ export function shareToMarkdown(p: SharePayload): { title: string; markdown: str
   if (p.url.trim()) parts.push(/^https?:\/\//i.test(p.url.trim()) ? `[${p.url.trim()}](${p.url.trim()})` : p.url.trim());
   for (const f of p.files) {
     if (/^text\/(plain|markdown)$/.test(f.type) && f.bytes) parts.push(decodeText(f.bytes).slice(0, 200_000));
-    else if (/^image\/(png|jpe?g|gif|webp)$/.test(f.type) && f.bytes && f.size <= MAX_EMBED_BYTES) parts.push(`![${f.name.replace(/[\[\]]/g, "")}](data:${f.type};base64,${toBase64(f.bytes)})`);
+    else if (/^image\/(png|jpe?g|gif|webp)$/.test(f.type) && f.bytes && f.size <= MAX_EMBED_BYTES) parts.push(`![${f.name.replace(/[[\]]/g, "")}](data:${f.type};base64,${toBase64(f.bytes)})`);
     else notes.push(`${f.name} (${f.type || "unknown type"}) was shared but not saved: only text and small images (under 1 MB) are stored in notes.`);
   }
   const firstLine = (p.title || p.text.split("\n").find((l) => l.trim()) || "").trim().slice(0, 80);

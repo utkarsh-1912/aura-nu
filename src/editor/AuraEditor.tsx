@@ -104,7 +104,7 @@ const WikiLink = Link.extend({
 }).configure({ openOnClick: false, autolink: true, protocols: ["mailto", "tel"] });
 
 export const AuraEditor = forwardRef<AuraEditorHandle, AuraEditorProps>(function AuraEditor(props, ref) {
-  const { value, onChange, readOnly = false, placeholder = "Start writing, or type / for blocks", debounceMs = 250, className } = props;
+  const { value, readOnly = false, placeholder = "Start writing, or type / for blocks", debounceMs = 250, className } = props;
   const lastEmitted = useRef<string>(value);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cb = useRef(props);

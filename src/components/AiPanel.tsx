@@ -157,7 +157,6 @@ export default function AiPanel({
   note,
   onUpdateNote,
   onClose,
-  theme,
   onAddToast,
   currentUserEmail,
   notes = [],

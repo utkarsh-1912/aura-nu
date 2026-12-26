@@ -42,6 +42,7 @@ const eventFields = [
   field("timeZone", "Time zone", { required: false, maxLength: 64, placeholder: "Europe/Berlin" }),
 ];
 const exportFields = [field("title", "Title", { maxLength: 300 }), field("content", "Content", { maxLength: 500_000 })];
+// eslint-disable-next-line no-control-regex -- strips control characters from untrusted file names
 const safeFileName = (t: string) => (t.replace(/[\\/:*?"<>|#%\x00-\x1f]+/g, " ").trim().slice(0, 120) || "Untitled");
 
 // ── Calendar reads (upcoming events) ─────────────────────────────────────

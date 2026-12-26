@@ -38,7 +38,7 @@ export function createIntegrationsApi(fetchFn: FetchFn, base = "/api/integration
       throw new IntegrationsApiError(0, "network");
     }
     const text = await res.text().catch(() => "");
-    let data: any = null;
+    let data: any;
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!res.ok || (data === null && text)) {
       throw new IntegrationsApiError(res.ok ? 404 : res.status, data?.error ?? (res.ok ? "route_missing" : "http_error"), data?.detail ?? (data?.error === undefined ? undefined : data?.message), data);

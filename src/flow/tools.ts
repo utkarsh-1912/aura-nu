@@ -109,7 +109,7 @@ export function createToolRegistry(): ToolRegistry {
       schema: { type: "object", required: ["id"], properties: { id: str(200), title: str(300), content: str(100_000), appendContent: str(100_000) }, additionalProperties: false },
       risk: "medium", scope: "notes:write", writes: true, returnsUntrusted: false,
       run: (api, a, c) => api.updateNote(a.id, { title: a.title, content: a.content, appendContent: a.appendContent }, c.idempotencyKey),
-      plan: async (api, a, c) => {
+      plan: async (api, a, _c) => {
         const before = await api.getNote(a.id);
         const content = a.content ?? (a.appendContent !== undefined ? `${before?.content ?? ""}${a.appendContent}` : before?.content);
         return {

@@ -126,9 +126,9 @@ describe("reconcile", () => {
 
   it("propagates app edits, title renames and folder moves to disk", async () => {
     const fs = new MemoryVaultFs();
-    let s = await step(fs, [mk("a", { title: "One" })], null);
+    const s = await step(fs, [mk("a", { title: "One" })], null);
     const edited = { ...s.notes[0], title: "Two", content: "new\n", folder: "F", updatedAt: "2026-01-02T00:00:00.000Z" };
-    s = await step(fs, [edited], s.index);
+    await step(fs, [edited], s.index);
     expect(Object.keys(fs.snapshot())).toEqual(["F/Two.md"]);
     expect(await fs.readText("F/Two.md")).toContain("new\n");
   });
@@ -206,8 +206,8 @@ describe("reconcile", () => {
   it("preserves unknown frontmatter keys through app edits", async () => {
     const fs = new MemoryVaultFs();
     await fs.writeText("X.md", "---\nid: x1\ntitle: X\ncustom: keepme\n---\n\nbody");
-    let s = await step(fs, [], null);
-    s = await step(fs, [{ ...s.notes[0], content: "changed" }], s.index);
+    const s = await step(fs, [], null);
+    await step(fs, [{ ...s.notes[0], content: "changed" }], s.index);
     expect(await fs.readText("X.md")).toContain("custom: keepme");
   });
 

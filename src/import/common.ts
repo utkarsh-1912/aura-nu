@@ -86,6 +86,7 @@ export function toIso(v: unknown): string | undefined {
 
 /** Normalise an archive path: forward slashes, no leading slash, no "." / ".." segments (zip-slip defence). */
 export function cleanPath(p: string): string[] {
+  // eslint-disable-next-line no-control-regex -- drops path segments containing control characters from untrusted archives
   return p.replace(/\\/g, "/").split("/").filter((s) => s && s !== "." && s !== ".." && !/[\u0000-\u001f]/.test(s)).map((s) => s.slice(0, 255));
 }
 export const extOf = (name: string) => (/\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1] ?? "").toLowerCase();
@@ -160,4 +161,4 @@ export function readZip(data: Uint8Array, wanted: (path: string) => boolean, lim
   return out;
 }
 
-export const decodeUtf8 = (b: Uint8Array) => new TextDecoder("utf-8").decode(b).replace(/^﻿/, "");
+export const decodeUtf8 = (b: Uint8Array) => new TextDecoder("utf-8").decode(b).replace(/^\uFEFF/, "");

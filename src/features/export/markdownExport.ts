@@ -92,7 +92,7 @@ async function collectAttachments(notes: Note[], fetchAttachment: FetchAttachmen
   const used = new Set<string>();
   const ids = [...new Set(notes.flatMap((n) => findAttachmentIds(n.content)))];
   for (const id of ids) {
-    let a: ExportedAttachment | null = null;
+    let a: ExportedAttachment | null;
     try { a = await fetchAttachment(id); } catch { a = null; }
     if (!a) { missing.push(id); continue; }
     const name = safeFileName(a.name, id);

@@ -14,7 +14,7 @@
     "analyze": "vite build --mode analyze && node tests/perf/bundleBudget.mjs dist",
     "perf:budget": "node tests/perf/bundleBudget.mjs dist",
     "perf:api": "tsx tests/perf/bench.ts",
-    "lint:eslint": "eslint src server"
+    "lint:eslint": "eslint ."
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",

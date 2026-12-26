@@ -178,7 +178,8 @@ export function createScimRouter(deps: ScimDeps): Router {
   const notFound = () => new ScimError(404, "Resource not found");
   const out = (res: Response, status: number, body?: unknown) => {
     res.status(status).type(CT);
-    body === undefined ? res.end() : res.json(body);
+    if (body === undefined) res.end();
+    else res.json(body);
   };
 
   // ---- Users

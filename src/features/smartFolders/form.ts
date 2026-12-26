@@ -75,7 +75,7 @@ export function ruleToForm(rule: Rule): RuleForm | null {
     if (r.type !== "cond") return null;
     const def = fieldDef(r.field);
     if (!def) return null;
-    let value = "";
+    let value: string;
     if (def.kind === "bool") value = String(r.value !== false);
     else if (Array.isArray(r.value)) { if (def.kind !== "tags") return null; value = r.value.join(", "); }
     else if (def.kind === "days" && r.op !== "withinDays") value = typeof r.value === "string" ? r.value.slice(0, 10) : "";

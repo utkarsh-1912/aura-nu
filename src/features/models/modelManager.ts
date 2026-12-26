@@ -106,7 +106,7 @@ const isUrl = (v: unknown): v is string => typeof v === "string" && /^https?:\/\
 
 export function loadDeviceSettings(s?: KV): DeviceModelSettings {
   const st = storage(s);
-  let raw: any = null;
+  let raw: any;
   try { raw = JSON.parse(st?.getItem(DEVICE_SETTINGS_KEY) ?? "null"); } catch { raw = null; }
   if (!raw || typeof raw !== "object") return { ...EMPTY_DEVICE_SETTINGS, urls: {}, defaults: {} };
   const urls: DeviceModelSettings["urls"] = {};

@@ -21,7 +21,7 @@ export default function GraphPage() {
   const [data, setData] = useState<ReturnType<typeof readLocalNotes> | null>(null);
 
   useEffect(() => {
-    let storage: Storage | null = null;
+    let storage: Storage | null;
     try { storage = window.localStorage; } catch { storage = null; }
     setData(readLocalNotes(email, storage));
   }, [email]);

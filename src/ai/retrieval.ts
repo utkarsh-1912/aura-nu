@@ -194,7 +194,7 @@ export class HybridIndex {
     if (!chunks.length) return 0;
     const vectors = await this.embed(chunks.map((c) => (note.title ? `${note.title}\n${c.heading ?? ""}\n${c.text}` : c.text)));
     if (vectors.length !== chunks.length) throw new Error("embedder returned wrong number of vectors");
-    chunks.forEach((c, i) => { this.chunks.set(c.id, c); this.lexical.add(c.id, c.noteId, `${note.title ?? ""} ${c.heading ?? ""} ${c.text}`); });
+    chunks.forEach((c) => { this.chunks.set(c.id, c); this.lexical.add(c.id, c.noteId, `${note.title ?? ""} ${c.heading ?? ""} ${c.text}`); });
     await this.store.upsert(chunks.map((c, i) => ({ id: c.id, vector: vectors[i], noteId: c.noteId })));
     return chunks.length;
   }

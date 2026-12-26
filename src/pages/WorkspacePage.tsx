@@ -121,7 +121,7 @@ export default function WorkspacePage({
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [lastOpenedNotes, setLastOpenedNotes] = useState<Record<string, string | null>>({});
   const [lastOpenedFolders, setLastOpenedFolders] = useState<Record<string, string>>({});
-  const [isTransitioning, setIsTransitioning] = useState<boolean>(false);
+  const [isTransitioning] = useState<boolean>(false);
 
   const [notes, setNotes] = useState<Note[]>([]);
   const [notesHydratedFor, setNotesHydratedFor] = useState<string | null>(null);
@@ -330,7 +330,7 @@ export default function WorkspacePage({
   // Voice recording browser speech states
   const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
   const [voiceTimer, setVoiceTimer] = useState(0); // Not using timer for active speech, but can keep for tracking active seconds
-  const [voiceStatus, setVoiceStatus] = useState<"recording" | "transcribing" | "success" | "idle">("idle");
+  const [, setVoiceStatus] = useState<"recording" | "transcribing" | "success" | "idle">("idle");
   const [transcribedText, setTranscribedText] = useState("");
   // Voice memo is offered only where the browser has real speech recognition (no simulated fallback).
   const isSpeechSupported = useMemo(
@@ -745,11 +745,6 @@ export default function WorkspacePage({
 
   const fetchNotesFromServer = async () => {
     await noteSync.syncNow();
-  };
-
-  // Kept so existing call sites compile; the sync hook now pushes changes itself.
-  const syncNotesToServer = (_notesToSync: Note[]) => {
-    void noteSync.syncNow();
   };
 
   // The sync hook diffs `notes` and schedules its own upload, and the offline cache is written by the
@@ -1261,15 +1256,6 @@ export default function WorkspacePage({
     const updated = notes.map(n => n.id === noteId ? { ...n, isLocked: nextLocked, updatedAt: new Date().toISOString() } : n);
     handleUpdateNotesAndSync(updated);
     addToast(nextLocked ? `"${note.title}" locked. Read-only enabled.` : `"${note.title}" unlocked for editing`, "info");
-  };
-
-  const handleToggleShareNote = (noteId: string) => {
-    const note = notes.find(n => n.id === noteId);
-    if (!note) return;
-    const nextShared = !note.isShared;
-    const updated = notes.map(n => n.id === noteId ? { ...n, isShared: nextShared, updatedAt: new Date().toISOString() } : n);
-    handleUpdateNotesAndSync(updated);
-    addToast(nextShared ? `"${note.title}" shared. Public link active.` : `"${note.title}" sharing disabled`, "success");
   };
 
   const handleToggleFavoriteNote = (noteId: string) => {

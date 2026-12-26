@@ -45,7 +45,7 @@ export function createFlowsApi(fetchFn: FetchFn, base = "/api/flows"): FlowsApi 
     } catch {
       throw new FlowsApiError(0, "network");
     }
-    let data: any = null;
+    let data: any;
     const text = await res.text().catch(() => "");
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     // An HTML SPA fallback (route not mounted) is treated as "server has no flows API yet".

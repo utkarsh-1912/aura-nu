@@ -9,7 +9,7 @@ interface TableContainerProps {
   isLocked?: boolean;
 }
 
-export default function TableContainer({ rows, theme, onUpdateTable, isLocked = false }: TableContainerProps) {
+export default function TableContainer({ rows, onUpdateTable, isLocked = false }: TableContainerProps) {
   // Parse rows into headers and cells
   const parsedData = useMemo(() => {
     let headerCells: string[] = [];

@@ -120,7 +120,6 @@ const RECENT_LIMIT = 8;
 function Sidebar({
   notes,
   folders,
-  tags,
   activeFolder,
   setActiveFolder,
   activeTag,

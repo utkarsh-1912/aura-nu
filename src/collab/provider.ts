@@ -98,7 +98,7 @@ export function createNoteCollab(opts: NoteCollabOptions): NoteCollab {
   async function connect() {
     if (destroyed) return;
     setStatus(everSynced ? "offline" : "connecting");
-    let token: string | null = null;
+    let token: string | null;
     try {
       token = await opts.getToken();
     } catch {

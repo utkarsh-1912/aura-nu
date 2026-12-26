@@ -21,14 +21,11 @@ import {
   Columns,
   Sparkles,
   Check,
-  X,
   Undo,
   Redo,
   RotateCcw,
-  Clock,
   History,
   FileText,
-  Info,
   Maximize2,
   Minimize2,
   Paperclip,
@@ -37,13 +34,11 @@ import {
   MoreVertical,
   Lock,
   Search,
-  Pin,
   Unlock,
   Trash2,
   Archive,
   Copy,
   FolderOpen,
-  FileDown,
   Printer,
   ChevronRight,
   ChevronDown,
@@ -239,7 +234,7 @@ export default function EditorArea({
     } else {
       if (!note?.content || encrypted) return;
       const cleanText = note.content
-        .replace(/[#*_\-\[\]]/g, "")
+        .replace(/[#*_\-[\]]/g, "")
         .replace(/!\[.*?\]\(.*?\)/g, "")
         .replace(/\[.*?\]\(.*?\)/g, "");
 
@@ -300,8 +295,6 @@ export default function EditorArea({
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
-  const gutterRef = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     setUndoStack([]);
     setRedoStack([]);
@@ -356,8 +349,7 @@ export default function EditorArea({
       if (!editorContainer) return;
       
       const rect = editorContainer.getBoundingClientRect();
-      let percentage = ((e.clientX - rect.left) / rect.width) * 105; // Adjust bounds factor
-      percentage = ((e.clientX - rect.left) / rect.width) * 100;
+      let percentage = ((e.clientX - rect.left) / rect.width) * 100;
       
       if (percentage < 15) percentage = 15;
       if (percentage > 85) percentage = 85;
@@ -393,69 +385,6 @@ export default function EditorArea({
     to.scrollTop = ratio * (to.scrollHeight - to.clientHeight);
     requestAnimationFrame(() => { splitScrollLock.current = false; });
   };
-  const isSyncingScroll = useRef(false);
-  const scrollRafId = useRef<number | null>(null);
-
-  const handleEditorScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
-    if (viewMode !== "split") return;
-    if (isSyncingScroll.current) {
-      isSyncingScroll.current = false;
-      return;
-    }
-    const editor = e.currentTarget;
-    const preview = previewContainerRef.current;
-    if (!editor || !preview) return;
-
-    if (scrollRafId.current !== null) {
-      cancelAnimationFrame(scrollRafId.current);
-    }
-
-    scrollRafId.current = requestAnimationFrame(() => {
-      isSyncingScroll.current = true;
-      const editorScrollable = editor.scrollHeight - editor.clientHeight;
-      if (editorScrollable <= 0) {
-        isSyncingScroll.current = false;
-        return;
-      }
-      const scrollPercentage = editor.scrollTop / editorScrollable;
-      preview.scrollTop = scrollPercentage * (preview.scrollHeight - preview.clientHeight);
-    });
-  };
-
-  const handlePreviewScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (viewMode !== "split") return;
-    if (isSyncingScroll.current) {
-      isSyncingScroll.current = false;
-      return;
-    }
-    const preview = e.currentTarget;
-    const editor = textareaRef.current;
-    if (!preview || !editor) return;
-
-    if (scrollRafId.current !== null) {
-      cancelAnimationFrame(scrollRafId.current);
-    }
-
-    scrollRafId.current = requestAnimationFrame(() => {
-      isSyncingScroll.current = true;
-      const previewScrollable = preview.scrollHeight - preview.clientHeight;
-      if (previewScrollable <= 0) {
-        isSyncingScroll.current = false;
-        return;
-      }
-      const scrollPercentage = preview.scrollTop / previewScrollable;
-      editor.scrollTop = scrollPercentage * (editor.scrollHeight - editor.clientHeight);
-    });
-  };
-
-  useEffect(() => {
-    return () => {
-      if (scrollRafId.current !== null) {
-        cancelAnimationFrame(scrollRafId.current);
-      }
-    };
-  }, []);
-
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
 
@@ -466,7 +395,7 @@ export default function EditorArea({
   }, [note?.folder, folders]);
 
   // Helper to sync updated code block language back into the actual Markdown text
-  const handleUpdateCodeBlockLanguage = (blockId: string, lang: string, rawCode: string) => {
+  const handleUpdateCodeBlockLanguage = (blockId: string, lang: string, _rawCode: string) => {
     if (!note) return;
     const lines = note.content.split("\n");
     for (let i = 0; i < lines.length; i++) {
@@ -483,96 +412,6 @@ export default function EditorArea({
         while (i < lines.length && !lines[i].startsWith("```")) {
           i++;
         }
-      }
-    }
-  };
-
-  // Keyboard accessibility and rich editor behaviors: Preserve indentation on Enter, Tab/Shift+Tab indents/outdents, and triple backtick expansion
-  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const textarea = textareaRef.current;
-    if (!textarea || note?.isLocked) return;
-
-    if ((e.ctrlKey || e.metaKey) && e.key === "s") {
-      e.preventDefault();
-      handleManualSave();
-      return;
-    }
-
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const value = textarea.value;
-
-    // 1. Tab indents, Shift+Tab outdents
-    if (e.key === "Tab") {
-      e.preventDefault();
-      if (e.shiftKey) {
-        // Outdent: remove up to 2 spaces at start of the current line
-        const lineStart = value.lastIndexOf("\n", start - 1) + 1;
-        const currentLine = value.substring(lineStart, start);
-        if (currentLine.startsWith("  ")) {
-          const newValue = value.substring(0, lineStart) + currentLine.substring(2) + value.substring(start);
-          handleContentChange(newValue);
-          setTimeout(() => {
-            textarea.focus();
-            textarea.setSelectionRange(start - 2, start - 2);
-          }, 0);
-        } else if (currentLine.startsWith("\t")) {
-          const newValue = value.substring(0, lineStart) + currentLine.substring(1) + value.substring(start);
-          handleContentChange(newValue);
-          setTimeout(() => {
-            textarea.focus();
-            textarea.setSelectionRange(start - 1, start - 1);
-          }, 0);
-        }
-      } else {
-        // Indent: insert 2 spaces
-        const newValue = value.substring(0, start) + "  " + value.substring(end);
-        handleContentChange(newValue);
-        setTimeout(() => {
-          textarea.focus();
-          textarea.setSelectionRange(start + 2, start + 2);
-        }, 0);
-      }
-      return;
-    }
-
-    // 2. Preserve indentation on pressing Enter inside a code block
-    if (e.key === "Enter") {
-      const textBefore = value.substring(0, start);
-      const codeBlockCount = (textBefore.match(/```/g) || []).length;
-      if (codeBlockCount % 2 === 1) {
-        // Inside a code block! Get current line's indentation
-        const lineStart = textBefore.lastIndexOf("\n") + 1;
-        const currentLine = textBefore.substring(lineStart);
-        const indentMatch = currentLine.match(/^(\s*)/);
-        const indentation = indentMatch ? indentMatch[1] : "";
-
-        e.preventDefault();
-        const insertion = "\n" + indentation;
-        const newValue = value.substring(0, start) + insertion + value.substring(end);
-        handleContentChange(newValue);
-        setTimeout(() => {
-          textarea.focus();
-          textarea.setSelectionRange(start + insertion.length, start + insertion.length);
-        }, 0);
-        return;
-      }
-    }
-
-    // 3. Triple backticks auto-expansion
-    if (e.key === "`") {
-      const textBefore = value.substring(0, start);
-      if (textBefore.endsWith("``")) {
-        e.preventDefault();
-        const finalValue = value.substring(0, start) + "`javascript\n\n```";
-        handleContentChange(finalValue);
-        setTimeout(() => {
-          textarea.focus();
-          // Place cursor after "`javascript\n"
-          const cursorPosition = start + 12;
-          textarea.setSelectionRange(cursorPosition, cursorPosition);
-        }, 0);
-        return;
       }
     }
   };
@@ -1009,7 +848,7 @@ export default function EditorArea({
 
     const isWrappedSelf = selectedText.startsWith(syntaxBefore) && selectedText.endsWith(syntaxAfter) && selectedText.length >= (lenB + lenA);
 
-    let newContent = "";
+    let newContent: string;
     let newStart = start;
     let newEnd = end;
 
@@ -1037,52 +876,6 @@ export default function EditorArea({
       textarea.setSelectionRange(newStart, newEnd);
       checkSelectionStyles();
     }, 50);
-  };
-
-  // Slash commands triggers
-  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value;
-    const selectionStart = e.target.selectionStart;
-    const lastChar = value.substring(selectionStart - 1, selectionStart);
-
-    if (lastChar === "/") {
-      // Find coordinates for floating slash commands
-      const caretCoords = getCaretCoordinates(e.target);
-      setSlashMenuCoords({
-        top: Math.min(caretCoords.top + 24, 400),
-        left: Math.min(caretCoords.left, 250),
-      });
-      setShowSlashMenu(true);
-    } else {
-      setShowSlashMenu(false);
-    }
-
-    setLocalContent(value);
-    if (settings?.autoSave !== false) {
-      handleContentChange(value);
-    }
-  };
-
-  const handleTextareaScroll = (e: React.UIEvent<HTMLTextAreaElement>) => {
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = e.currentTarget.scrollTop;
-    }
-  };
-
-  // Helper to approximate caret coordinates
-  const getCaretCoordinates = (textarea: HTMLTextAreaElement) => {
-    const { selectionStart } = textarea;
-    const textLines = textarea.value.substring(0, selectionStart).split("\n");
-    const currentLineNumber = textLines.length;
-    const currentLineText = textLines[textLines.length - 1];
-
-    const lineHeight = 22; // px approximate
-    const charWidth = 8; // px approximate
-
-    return {
-      top: currentLineNumber * lineHeight,
-      left: currentLineText.length * charWidth + 24,
-    };
   };
 
   const handleInsertSlashCommand = (command: SlashCommandId) => {
@@ -1253,11 +1046,11 @@ export default function EditorArea({
       },
       {
         type: "bold_italic_mixed1",
-        regex: /\*\*\_([\s\S]+?)\_\*\*/,
+        regex: /\*\*_([\s\S]+?)_\*\*/,
       },
       {
         type: "bold_italic_mixed2",
-        regex: /_\*\*([\s\S]+?)\*\_\_/,
+        regex: /_\*\*([\s\S]+?)\*__/,
       },
       {
         type: "bold_stars",
@@ -1295,7 +1088,7 @@ export default function EditorArea({
     if (!earliestMatch) {
       if (findQuery && text.toLowerCase().includes(findQuery.toLowerCase())) {
         const parts: React.ReactNode[] = [];
-        const regex = new RegExp(`(${findQuery.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&')})`, "gi");
+        const regex = new RegExp(`(${findQuery.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')})`, "gi");
         const matches = text.split(regex);
         matches.forEach((p, idx) => {
           if (p.toLowerCase() === findQuery.toLowerCase()) {
@@ -1936,19 +1729,6 @@ export default function EditorArea({
       </div>
     );
   };
-
-  const fontSizeClass =
-    settings?.fontSize === "sm" ? "text-sm" :
-    settings?.fontSize === "lg" ? "text-lg" :
-    settings?.fontSize === "xl" ? "text-xl" :
-    "text-[14.5px]"; // default base
-
-  const lineWrappingClass = 
-    settings?.lineWrapping === false ? "whitespace-pre overflow-x-auto" : "whitespace-pre-wrap break-words";
-
-
-
-  const lines = localContent.split("\n");
 
   // View mode layout (encrypted notes always show their own panel).
   const effectiveMode: ViewMode = encrypted ? "edit" : viewMode;

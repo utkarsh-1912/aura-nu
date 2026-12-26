@@ -228,7 +228,7 @@ export default function BoardView(props: BoardViewProps) {
     const res = indexes && indexVersion > 0 ? searchNotes(indexes.search, searchQuery, { workspaceId }) : null;
     const ids = res ? res.order : substringMatches(scopeNotes, searchQuery);
     return ids.filter((id) => inScope.has(id));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [searchQuery, scopeNotes, indexes, indexVersion, workspaceId]);
 
   const sections = useMemo(() => {

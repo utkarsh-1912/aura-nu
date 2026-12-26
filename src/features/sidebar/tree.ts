@@ -164,7 +164,7 @@ export type TreeKeyAction =
 export function treeKeyAction(rows: readonly TreeRow[], currentKey: string | null, key: string): TreeKeyAction | null {
   const items = rows.filter(isFocusable);
   if (!items.length) return null;
-  let i = items.findIndex((r) => r.key === currentKey);
+  const i = items.findIndex((r) => r.key === currentKey);
   if (i < 0) return { type: "focus", key: items[0].key };
   const cur = items[i];
   switch (key) {

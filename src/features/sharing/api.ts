@@ -88,7 +88,7 @@ async function call<T>(fetcher: Fetcher, path: string, init: RequestInit = {}): 
     throw new ShareApiError(0, shareErrorMessage(0));
   }
   if (res.status === 204) return undefined as T;
-  let body: unknown = null;
+  let body: unknown;
   try {
     body = await res.json();
   } catch {

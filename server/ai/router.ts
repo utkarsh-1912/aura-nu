@@ -93,9 +93,8 @@ export function createAiRouter(deps: AiRouterDeps): Router {
   };
 
   const handleChat = (forceText: boolean) => async (req: Request, res: Response) => {
-    let email = "";
     try {
-      const p = await prepare(req); email = p.email;
+      const p = await prepare(req); const email = p.email;
       const { body } = p;
       let messages: ChatMessage[];
       if (forceText) {

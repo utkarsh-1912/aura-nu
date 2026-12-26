@@ -53,6 +53,7 @@ export function sanitizeNext(raw: string | null | undefined): string | null {
   if (!raw) return null;
   let next = raw.trim();
   if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
+  // eslint-disable-next-line no-control-regex -- rejects control characters in untrusted redirect paths
   if (/[\u0000-\u001f]/.test(next)) return null;
   if (/^\/+[a-z][a-z0-9+.-]*:/i.test(next)) return null;
   const pathOnly = next.split(/[?#]/)[0];

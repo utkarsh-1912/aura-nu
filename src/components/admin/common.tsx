@@ -66,6 +66,9 @@ export function parseEmails(text: string): { valid: string[]; invalid: string[] 
   const parts = text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
   const valid = new Set<string>();
   const invalid: string[] = [];
-  for (const p of parts) (EMAIL_RE.test(p) ? valid.add(p.toLowerCase()) : invalid.push(p));
+  for (const p of parts) {
+    if (EMAIL_RE.test(p)) valid.add(p.toLowerCase());
+    else invalid.push(p);
+  }
   return { valid: [...valid], invalid };
 }

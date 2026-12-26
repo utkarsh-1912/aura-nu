@@ -20,11 +20,11 @@ export class FakeProvider implements AiProvider {
     return { ...step, provider: this.id };
   }
   streamScript: Array<StreamChunk | Error> | null = null;
-  stream = (req: ChatRequest): AsyncIterable<StreamChunk> => {
-    const self = this;
+  stream = (_req: ChatRequest): AsyncIterable<StreamChunk> => {
+    const readScript = () => this.streamScript; // read lazily, when iteration starts
     this.calls++;
     return (async function* () {
-      for (const s of self.streamScript ?? [{ delta: "a" }, { delta: "b" }, { done: true }]) {
+      for (const s of readScript() ?? [{ delta: "a" }, { delta: "b" }, { done: true }]) {
         if (s instanceof Error) throw s;
         yield s;
       }

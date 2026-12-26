@@ -95,7 +95,7 @@ export function validateFlow(input: unknown, opts: { knownTools?: readonly strin
   }
 
   // policy
-  let allowed = new Set<string>();
+  const allowed = new Set<string>();
   if (!isObj(input.policy) || !Array.isArray(input.policy.allowedTools)) err("policy.allowedTools", "required", "policy.allowedTools (tool allow-list) is required");
   else {
     (input.policy.allowedTools as unknown[]).forEach((t, i) => {

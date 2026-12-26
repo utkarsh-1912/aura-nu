@@ -11,7 +11,7 @@
 
 export interface ParsedLink { target: string; heading: string; alias: string; embed: boolean; start: number; end: number }
 
-const LINK_RE = /(!?)\[\[([^\[\]|#\n]+?)(?:#([^\[\]|\n]*))?(?:\|([^\[\]\n]*))?\]\]/g;
+const LINK_RE = /(!?)\[\[([^[\]|#\n]+?)(?:#([^[\]|\n]*))?(?:\|([^[\]\n]*))?\]\]/g;
 
 export const normalizeTitle = (t: string) => t.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 

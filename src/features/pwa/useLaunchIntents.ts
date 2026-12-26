@@ -15,7 +15,7 @@ export function useLaunchIntents(opts: {
   h.current = opts;
   useEffect(() => {
     if (!opts.ready) return;
-    let storage: Storage | null = null;
+    let storage: Storage | null;
     try { storage = window.sessionStorage; } catch { return; }
     const intent = consumeIntent(storage);
     if (!intent) return;

@@ -4,7 +4,6 @@ import {
   Pin,
   Share2,
   Star,
-  ArrowUpDown,
   Plus,
   FileText,
   Trash2,
@@ -81,7 +80,7 @@ function cachedExcerpt(note: Note): string {
 function getPlainTextExcerpt(markdown: string, maxLength = 110): string {
   if (!markdown) return "No content yet";
 
-  let text = markdown
+  const text = markdown
     .replace(/#+\s+/g, "") // remove headers
     .replace(/\[[x ]\]/g, "") // remove task checkboxes
     .replace(/[-*+]\s+/g, "") // remove list bullets
@@ -389,7 +388,7 @@ function NotesList({
   };
 
   const handleDragStart = (e: React.DragEvent, note: Note) => {
-    let notesToDrag = [note.id];
+    let notesToDrag: string[];
     if (selectedNoteIds.includes(note.id)) {
       notesToDrag = selectedNoteIds;
     } else {

@@ -196,7 +196,7 @@ describe("syncEngine (two devices against one store)", () => {
     expect(visibleNotes(A)[0].title).toBe("two");
 
     A = deleteNote(A, "a");
-    A = (await syncOnce(A, t)).state;
+    await syncOnce(A, t);
     B = (await syncOnce(B, t)).state;
     expect(visibleNotes(B)).toHaveLength(0);
   });
@@ -209,7 +209,7 @@ describe("syncEngine (two devices against one store)", () => {
 
     A = editNote(A, { ...visibleNotes(A)[0], isPinned: true, content: "A body" });
     B = editNote(B, { ...visibleNotes(B)[0], title: "B title", content: "B body" });
-    A = (await syncOnce(A, t)).state;
+    await syncOnce(A, t);
     const rb = await syncOnce(B, t);
     B = rb.state;
 
@@ -237,7 +237,7 @@ describe("syncEngine (two devices against one store)", () => {
     A = editNote(A, { ...visibleNotes(A)[0], title: "offline edit" });
     await expect(syncOnce(A, failing)).rejects.toThrow("offline");
     expect(A.entries["a"].dirty).toBe(true); // original state untouched, retry later
-    A = (await syncOnce(A, t)).state;
+    await syncOnce(A, t);
     expect(visibleNotes((await syncOnce(emptyState(), t)).state)[0].title).toBe("offline edit");
   });
 });

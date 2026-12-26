@@ -27,6 +27,8 @@ jobs:
           restore-keys: |
             tsc-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
       - run: npm run typecheck
+      - name: ESLint (errors fail the build; warnings are reported)
+        run: npm run lint:eslint
 
   test:
     runs-on: ubuntu-latest

@@ -51,7 +51,7 @@ export function useTitleRename(opts: {
     if (prev && prev.id !== id) settle(prev.id);
     const note = latest.current.activeNote;
     baseline.current = note ? { id: note.id, title: note.title } : null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [id]);
 
   useEffect(() => {
@@ -61,6 +61,6 @@ export function useTitleRename(opts: {
     const attempt = () => { if (!settle(id)) t = setTimeout(attempt, 1000); };
     t = setTimeout(attempt, SETTLE_MS);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [id, title, opts.indexes.version]);
 }

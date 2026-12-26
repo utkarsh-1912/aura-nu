@@ -3,7 +3,7 @@ import { MemoryNoteStore } from "../server/noteStore";
 import { SyncController, Persisted, SyncStorage } from "../src/core/syncController";
 import { Transport } from "../src/core/syncEngine";
 import { toSyncInput, canon, mergeIntoUi, applyUiChanges, adoptNewerEntries, unionLegacy } from "../src/core/uiBridge";
-import { editNote, emptyState } from "../src/core/syncEngine";
+import { emptyState } from "../src/core/syncEngine";
 
 type N = ReturnType<typeof mk>;
 const mk = (id: string, over: Record<string, any> = {}) => ({

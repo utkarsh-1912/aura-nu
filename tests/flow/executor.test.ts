@@ -5,7 +5,7 @@ import { MemoryWorkspace, MockAiClient } from "../../src/flow/mock";
 import { createToolRegistry } from "../../src/flow/tools";
 import { emptyFlow } from "../../src/flow/schema";
 import { FLOW_TEMPLATES, cloneTemplateFlow } from "../../src/flow/templates";
-import type { AiClient, FlowEdge, FlowGraph, FlowNode, NoteRef, RunStore, StepRecord, WorkspaceApi } from "../../src/flow/types";
+import type { AiClient, FlowEdge, FlowGraph, FlowNode, NoteRef, RunStore, StepRecord } from "../../src/flow/types";
 
 const NOTE: NoteRef = { id: "n1", title: "Weekly sync", content: "Notes\n- [ ] Send deck\n- [ ] Book room\nTODO: hire", tags: ["meeting"], folder: "Inbox" };
 

@@ -9,7 +9,7 @@ import { FakeStripe, subscription } from "./fakeStripe";
 const WHSEC = "whsec_test_secret_abc";
 const ORG = "org-acme";
 const ADMIN = "admin@acme.test";
-let clock = Date.parse("2026-12-20T12:00:00Z");
+const clock = Date.parse("2026-12-20T12:00:00Z");
 const nowSec = () => Math.floor(clock / 1000);
 
 const fake = new FakeStripe();

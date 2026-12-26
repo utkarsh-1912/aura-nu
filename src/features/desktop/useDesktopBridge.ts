@@ -85,7 +85,7 @@ export function useDesktopBridge(opts: Opts) {
     if (!desktop || !opts.ready) return;
     schedule(3000); // app edits (and the initial pass)
     return () => { if (timer.current) clearTimeout(timer.current); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [desktop, opts.ready, opts.notes, opts.workspaceId]);
 
   useEffect(() => {
@@ -94,6 +94,6 @@ export function useDesktopBridge(opts: Opts) {
     let cancelled = false;
     void vault.onEvent(() => schedule(1500)).then((r) => { if (r.ok) { if (cancelled) r.value(); else un = r.value; } });
     return () => { cancelled = true; un?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [desktop, opts.ready]);
 }
