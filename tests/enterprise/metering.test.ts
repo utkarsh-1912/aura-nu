@@ -16,7 +16,7 @@ function mk(tier: UserTier, opts: Partial<Parameters<typeof meteringMiddleware>[
   return { app, store };
 }
 
-describe("metering", { timeout: 30000 }, () => {
+describe("metering", () => { // shared 60 s limit (vitest.config): PGlite start-up can take >30 s under load
   it("enforces the personal tier limit (50) per tenant", async () => {
     const { app, store } = mk("personal");
     for (let i = 0; i < 50; i++) expect((await request(app).post("/ai").set("x-t", "u1")).status).toBe(200);

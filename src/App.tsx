@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { THEME_EVENT, setThemePreference } from "./ui/theme";
-import { BrowserRouter, Routes, Route, Navigate, useNavigate, useParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import PwaShell from "./features/pwa/PwaShell";
 import { captureLaunchIntent } from "./features/pwa/launch";
 import { AuthProvider, useAuth } from "./features/auth/AuthProvider";
@@ -14,8 +14,6 @@ import {
   loadOnboardingPage,
   loadOrgHubPage,
   loadWorkflowStudioPage,
-  loadIntegrationsPage,
-  loadMeetingsPage,
   loadWorkspacePage,
 } from "./features/auth/prefetch";
 
@@ -29,10 +27,6 @@ const OrgHubPage = lazy(loadOrgHubPage);
 const AdminConsolePage = lazy(loadAdminConsolePage);
 const AgentStudioPage = lazy(loadAgentStudioPage);
 const WorkflowStudioPage = lazy(loadWorkflowStudioPage);
-const IntegrationsPage = lazy(loadIntegrationsPage);
-const MeetingsPage = lazy(loadMeetingsPage);
-const InboxPage = lazy(() => import("./pages/InboxPage"));
-const GraphPage = lazy(() => import("./pages/GraphPage"));
 const DesignSystemPage = lazy(loadDesignSystemPage);
 
 type MarketingProps = { theme: "light" | "dark"; onSetTheme: (t: "light" | "dark" | "system") => void };
@@ -99,6 +93,14 @@ function useThemeController() {
 
 function HomeRedirect() {
   return <Navigate to={useWorkspaceHome()} replace />;
+}
+
+/** Old standalone addresses (/inbox, /meetings, ...) now open inside the workspace shell. */
+function InWorkspace({ page }: { page: string }) {
+  const home = useWorkspaceHome();
+  const { search } = useLocation();
+  const m = home.match(/^\/w\/([^/]+)/);
+  return <Navigate to={m ? `/w/${m[1]}/${page}${search}` : home} replace />;
 }
 
 /** Org pages take the org id from the URL; "org-aura-main" is only the placeholder the org pages resolve to your org. */
@@ -181,10 +183,10 @@ function AppRoutes() {
         <Route path="/org/:orgId/agents" element={<Guard><AgentStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
         <Route path="/org/:orgId/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
         <Route path="/workflows" element={<Guard><WorkflowStudioPage userEmail={email} activeTheme={activeTheme} /></Guard>} />
-        <Route path="/integrations" element={<Guard><IntegrationsPage /></Guard>} />
-        <Route path="/meetings" element={<Guard><MeetingsPage userEmail={email} /></Guard>} />
-        <Route path="/inbox" element={<Guard><InboxPage userEmail={email} /></Guard>} />
-        <Route path="/graph" element={<Guard><GraphPage /></Guard>} />
+        <Route path="/integrations" element={<Guard><InWorkspace page="integrations" /></Guard>} />
+        <Route path="/meetings" element={<Guard><InWorkspace page="meetings" /></Guard>} />
+        <Route path="/inbox" element={<Guard><InWorkspace page="inbox" /></Guard>} />
+        <Route path="/graph" element={<Guard><InWorkspace page="graph" /></Guard>} />
         {import.meta.env.DEV && (
           <Route
             path="/design"

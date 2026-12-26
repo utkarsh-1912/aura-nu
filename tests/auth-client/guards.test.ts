@@ -46,8 +46,8 @@ describe("sanitizeNext", () => {
 
 describe("paths", () => {
   it("classifies protected paths", () => {
-    for (const p of ["/w/x/dashboard", "/org/o1", "/org/o1/admin", "/onboarding", "/design", "/app", "/w"]) expect(isProtectedPath(p)).toBe(true);
-    for (const p of ["/", "/pricing", "/demo", "/login", "/status", "/workflows", "/organization"]) expect(isProtectedPath(p)).toBe(false);
+    for (const p of ["/w/x/dashboard", "/org/o1", "/org/o1/admin", "/onboarding", "/design", "/app", "/w", "/inbox", "/meetings", "/graph", "/integrations", "/workflows"]) expect(isProtectedPath(p)).toBe(true);
+    for (const p of ["/", "/pricing", "/demo", "/login", "/status", "/organization"]) expect(isProtectedPath(p)).toBe(false);
   });
   it("loginRedirect carries next", () => {
     expect(loginRedirect("/w/ws-1/note/n1", "?q=a")).toBe("/login?next=%2Fw%2Fws-1%2Fnote%2Fn1%3Fq%3Da");

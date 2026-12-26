@@ -209,7 +209,8 @@ function Designer({ userEmail, activeTheme, session }: Props & { session: FlowSe
     labelStyle: { fontSize: 10 },
   })), [flow.edges]);
 
-  const onNodesChange = useCallback((changes: NodeChange[]) => {
+  const onNodesChange = useCallback((incoming: NodeChange[] | Iterable<NodeChange>) => {
+    const changes = Array.isArray(incoming) ? incoming : Array.from(incoming ?? []);
     const sizes = changes.filter((c): c is Extract<NodeChange, { type: "dimensions" }> => c.type === "dimensions" && !!c.dimensions);
     if (sizes.length) {
       setMeasured((m) => {

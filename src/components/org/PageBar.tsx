@@ -28,6 +28,9 @@ export function MoreMenu({ items, label = "More actions", className }: { items: 
   );
 }
 
+/** True while a page is rendered inside the workspace shell (its sidebar already gives navigation and the logo). */
+export const PageEmbedContext = React.createContext(false);
+
 export function PageBar({
   title,
   meta,
@@ -54,12 +57,17 @@ export function PageBar({
 }) {
   const navigate = useNavigate();
   const goBack = () => (typeof back === "function" ? back() : navigate(back ?? WORKSPACE_HOME));
+  const embedded = React.useContext(PageEmbedContext);
   return (
     <header className={cn("sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-2 sm:px-3", className)}>
-      <IconButton label={backLabel} size="sm" onClick={goBack} className="max-md:!h-10 max-md:!w-10">
-        <ArrowLeft size={16} />
-      </IconButton>
-      <LogoMark size={18} />
+      {!embedded && (
+        <>
+          <IconButton label={backLabel} size="sm" onClick={goBack} className="max-md:!h-10 max-md:!w-10">
+            <ArrowLeft size={16} />
+          </IconButton>
+          <LogoMark size={18} />
+        </>
+      )}
       <h1 className="min-w-0 truncate text-[14px] font-semibold text-fg">{title}</h1>
       {meta && <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-fg-subtle tabular-nums">{meta}</span>}
       {children && <div className="flex min-w-0 items-center gap-2">{children}</div>}

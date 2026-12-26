@@ -29,7 +29,8 @@ export const VERIFY_PATH = "/verify-email";
 export const ONBOARDING_PATH = "/onboarding";
 
 const PROTECTED_PREFIXES = ["/w/", "/org/"];
-const PROTECTED_EXACT = [ONBOARDING_PATH, "/design", "/w", "/org", "/app"];
+// App pages outside /w and /org must also wait for the session (they redirect into the workspace shell).
+const PROTECTED_EXACT = [ONBOARDING_PATH, "/design", "/w", "/org", "/app", "/inbox", "/meetings", "/graph", "/integrations", "/workflows"];
 
 function stripTrailingSlash(p: string): string {
   return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p;

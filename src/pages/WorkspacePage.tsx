@@ -3,6 +3,7 @@ import { useNoteSync } from "../hooks/useNoteSync";
 import { useFlowTriggers } from "../features/flows/useFlowTriggers";
 import React, { useState, useEffect, useRef, useMemo, Suspense, useDeferredValue } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
+import { PageEmbedContext } from "../components/org/PageBar";
 import Sidebar from "../components/Sidebar";
 import NotesList from "../components/NotesList";
 import EditorArea from "../components/EditorArea";
@@ -50,6 +51,14 @@ import { makeNote, DEFAULT_FOLDER_ID } from "../features/noteUtils";
 import { dueReminders, firstName, isBoardScope, pushRecent, resolveRecent, RECENT_STORE_LIMIT } from "../features/board/boardModel";
 import { VIEW_KINDS, ViewSwitcher, type ViewKind } from "../features/views";
 import NotificationsSheet from "../features/board/NotificationsSheet";
+// App pages shown inside the workspace shell (/w/:wsId/inbox etc.), so the sidebar stays.
+const InboxPage = React.lazy(() => import("./InboxPage"));
+const MeetingsPage = React.lazy(() => import("./MeetingsPage"));
+const GraphPage = React.lazy(() => import("./GraphPage"));
+const IntegrationsPage = React.lazy(() => import("./IntegrationsPage"));
+const APP_PAGES = ["inbox", "meetings", "graph", "integrations"] as const;
+type AppPage = (typeof APP_PAGES)[number];
+
 const MeetingRecorder = React.lazy(() => import("../features/meetings/MeetingRecorder").then((m) => ({ default: m.MeetingRecorder })));
 const MeetingNoteView = React.lazy(() => import("../features/meetings/MeetingNoteView").then((m) => ({ default: m.MeetingNoteView })));
 import { createIntegrationsApi } from "../features/integrations/api";
@@ -2144,7 +2153,23 @@ export default function WorkspacePage({
   const scopeIsBoard = boardActive && isBoardScope(activeFolder);
   const showDashboard = activeFolder === "Dashboard" && (boardActive ? homeOverview && activeNoteId === null : true);
   const showBoard = !showDashboard && scopeIsBoard && activeNoteId === null;
-  const showNotesList = !isFocusMode && !showDashboard && !scopeIsBoard;
+  const appPage: AppPage | null = (() => {
+    const seg = location.pathname.split("/").filter(Boolean)[2];
+    return (APP_PAGES as readonly string[]).includes(seg ?? "") ? (seg as AppPage) : null;
+  })();
+  const showNotesList = !isFocusMode && !showDashboard && !scopeIsBoard && !appPage;
+  const appPageEl = appPage && (
+    <PageEmbedContext.Provider value>
+      <div className="h-full min-h-0 overflow-y-auto bg-surface [&>div]:!h-full [&>div]:!min-h-full">
+        <Suspense fallback={<PaneSkeleton label={`Loading ${appPage}`} />}>
+          {appPage === "inbox" ? <InboxPage userEmail={userEmail} />
+            : appPage === "meetings" ? <MeetingsPage userEmail={userEmail} />
+            : appPage === "graph" ? <GraphPage />
+            : <IntegrationsPage />}
+        </Suspense>
+      </div>
+    </PageEmbedContext.Provider>
+  );
   const showAiPanel = isAiPanelOpen && !isFocusMode && !showDashboard;
 
   const mobileTitle =
@@ -2197,7 +2222,9 @@ export default function WorkspacePage({
 
             {isTransitioning && <SwitchingOverlay label="Switching workspace..." />}
 
-            {mobileTab === "home" &&
+            {appPageEl && <div className="min-h-0 flex-1">{appPageEl}</div>}
+
+            {!appPageEl && mobileTab === "home" &&
               (boardActive
                 ? boardEl(isBoardScope(activeFolder) && activeNoteId === null ? activeFolder : "Dashboard")
                 : dashboardEl((id) => {
@@ -2205,10 +2232,10 @@ export default function WorkspacePage({
                     setMobileTab("notes");
                   }))}
 
-            {mobileTab === "notes" &&
+            {!appPageEl && mobileTab === "notes" &&
               (activeNoteId === null ? notesListEl() : editorEl(() => setMobileTab("ai")))}
 
-            {mobileTab === "ai" &&
+            {!appPageEl && mobileTab === "ai" &&
               aiPanelEl(
                 () => setMobileTab("notes"),
                 (noteId) => {
@@ -2369,7 +2396,9 @@ export default function WorkspacePage({
               <div id="main-content-pane" className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-panel">
                 {isTransitioning && <SwitchingOverlay label="Syncing workspace..." />}
 
-                {showDashboard ? (
+                {appPageEl ? (
+                  appPageEl
+                ) : showDashboard ? (
                   boardActive ? (
                     <>
                       {backBar("Back to board", () => setHomeOverview(false))}
