@@ -3,23 +3,11 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import { defineConfig, loadEnv, type PluginOption, type UserConfig } from 'vite';
 
-/**
- * Vendor groups. Each becomes its own long-cacheable chunk, so an app deploy does not invalidate them and
- * lazy-only libraries (editor, canvas, collab) stay out of the initial download.
- * Order matters: first match wins. Small single-purpose libraries (marked, turndown, prismjs, fflate) are
- * deliberately NOT grouped: grouping them forced import-only code (turndown, fflate) into the workspace's
- * initial download (measured: a combined chunk was 45 kB gzip on the workspace critical path).
+/*
+ * Chunking: Vite 8 (Rolldown) default code splitting. The old manualChunks vendor groups made Rolldown pull
+ * shared helpers into vendor chunks, which dragged the editor and collaboration code into the marketing
+ * home (310 kB instead of 120 kB gzip). Budgets are enforced by tests/perf/bundleBudget.mjs.
  */
-const VENDOR_GROUPS: Array<[name: string, test: RegExp]> = [
-  ['vendor-react', /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run)[\\/]/],
-  ['vendor-firebase', /[\\/]node_modules[\\/](@firebase|firebase|idb)[\\/]/],
-  ['vendor-editor', /[\\/]node_modules[\\/](@tiptap|prosemirror-[^\\/]+|orderedmap|rope-sequence|w3c-keyname|linkifyjs|markdown-it|mdurl|uc\.micro|punycode\.js|entities|crelt)[\\/]/],
-  ['vendor-collab', /[\\/]node_modules[\\/](yjs|y-protocols|y-websocket|y-indexeddb|y-prosemirror|lib0)[\\/]/],
-  ['vendor-flow', /[\\/]node_modules[\\/](@xyflow|d3-[^\\/]+|zustand|classcat)[\\/]/],
-  ['vendor-motion', /[\\/]node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/],
-  ['vendor-icons', /[\\/]node_modules[\\/]lucide-react[\\/]/],
-  ['vendor-sentry', /[\\/]node_modules[\\/](@sentry|@sentry-internal)[\\/]/],
-];
 
 /** Server-only packages that must never be bundled into the browser build. */
 const SERVER_ONLY = ['@google/genai', 'pg', '@electric-sql/pglite', 'express', '@sentry/node', 'ws', 'jose', 'helmet', 'compression'];
@@ -65,15 +53,6 @@ export default defineConfig(async ({ mode }) => {
       // Every evergreen browser supports <link rel="modulepreload">, so skip Vite's polyfill.
       modulePreload: { polyfill: false },
       chunkSizeWarningLimit: 600,
-      rollupOptions: {
-        output: {
-          manualChunks(id) {
-            if (!id.includes('node_modules')) return undefined;
-            for (const [name, test] of VENDOR_GROUPS) if (test.test(id)) return name;
-            return undefined; // everything else follows Rollup's default (shared/lazy) chunking
-          },
-        },
-      },
     },
     esbuild: {
       legalComments: 'none',
