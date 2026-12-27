@@ -8,6 +8,8 @@ import { useNavigate } from "react-router-dom";
 import { ArrowLeft, MoreHorizontal } from "lucide-react";
 import { IconButton, LogoMark, Menu, cn, type MenuEntry } from "../../ui";
 import { WORKSPACE_HOME } from "./OrgShell";
+import { PageEmbedContext } from "./pageEmbed";
+export { PageEmbedContext };
 
 /** Width and padding every standalone page body uses. */
 export const PAGE_BODY = "mx-auto w-full max-w-5xl px-3 py-4 sm:px-6";
@@ -28,8 +30,6 @@ export function MoreMenu({ items, label = "More actions", className }: { items: 
   );
 }
 
-/** True while a page is rendered inside the workspace shell (its sidebar already gives navigation and the logo). */
-export const PageEmbedContext = React.createContext(false);
 
 export function PageBar({
   title,

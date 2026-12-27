@@ -3,7 +3,7 @@ import { useNoteSync } from "../hooks/useNoteSync";
 import { useFlowTriggers } from "../features/flows/useFlowTriggers";
 import React, { useState, useEffect, useRef, useMemo, Suspense, useDeferredValue } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
-import { PageEmbedContext } from "../components/org/PageBar";
+import { PageEmbedContext } from "../components/org/pageEmbed";
 import Sidebar from "../components/Sidebar";
 import NotesList from "../components/NotesList";
 import EditorArea from "../components/EditorArea";
