@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import * as Y from "yjs";
-import { getSchema } from "@tiptap/core";
+import { getSchema, type JSONContent } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
@@ -20,9 +20,9 @@ const extensions = [
 ];
 const schema = getSchema(extensions);
 
-const text = (t: string, marks?: Array<{ type: string; attrs?: Record<string, unknown> }>) => ({ type: "text", text: t, ...(marks ? { marks } : {}) });
-const p = (...content: unknown[]) => ({ type: "paragraph", content });
-const DOC = {
+const text = (t: string, marks?: Array<{ type: string; attrs?: Record<string, unknown> }>): JSONContent => ({ type: "text", text: t, ...(marks ? { marks } : {}) });
+const p = (...content: JSONContent[]): JSONContent => ({ type: "paragraph", content });
+const DOC: JSONContent = {
   type: "doc",
   content: [
     { type: "heading", attrs: { level: 2 }, content: [text("Plan")] },
@@ -93,7 +93,7 @@ describe("collab schema: XmlFragment 'prosemirror'", () => {
     seedFromProsemirrorJSON(b, DOC, schema, "same");
     Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
     Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
-    expect(getFragment(a).length).toBe(DOC.content.length);
+    expect(getFragment(a).length).toBe(DOC.content!.length);
     expect(exportMarkdown(a)).toBe(exportMarkdown(b));
   });
 

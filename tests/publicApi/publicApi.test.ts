@@ -141,7 +141,7 @@ describe("REST v1 notes", () => {
     const seen: string[] = [];
     let cursor: string | null = null;
     for (let i = 0; i < 10; i++) {
-      const res = await request(h.app).get("/api/v1/notes").query({ limit: 2, ...(cursor ? { cursor } : {}) }).set(t.auth);
+      const res: request.Response = await request(h.app).get("/api/v1/notes").query({ limit: 2, ...(cursor ? { cursor } : {}) }).set(t.auth);
       expect(res.status).toBe(200);
       expect(res.body.data.length).toBeLessThanOrEqual(2);
       expect(res.body.data[0]?.content).toBeUndefined();

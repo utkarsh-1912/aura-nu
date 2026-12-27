@@ -66,7 +66,7 @@ describe("Vercel Blob backend (HTTP API via fetch)", () => {
         return new Response("{}", { status: 200 });
       }
       const b = store.get(url);
-      return b ? new Response(b, { status: 200 }) : new Response("not found", { status: 404 });
+      return b ? new Response(b as BodyInit, { status: 200 }) : new Response("not found", { status: 404 });
     }) as unknown as typeof fetch;
     const b = new VercelBlobBackend({ token: "vercel_blob_rw_test", fetch: fakeFetch, apiUrl: "https://api.test/blob" });
     const ref = await b.put("att_1", Buffer.from("bytes!"), "image/png");

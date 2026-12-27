@@ -1908,6 +1908,7 @@ export default function WorkspacePage({
     <Dashboard
       notes={workspaceNotes}
       setActiveNoteId={(id) => {
+        if (!id) return;
         const targetNote = workspaceNotes.find((n) => n.id === id);
         if (targetNote) {
           setActiveFolder(targetNote.folder || "All Notes");

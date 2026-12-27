@@ -596,7 +596,7 @@ export default function EditorArea({
   };
 
   const handleUndo = () => {
-    if (undoStack.length === 0 || note.isLocked) return;
+    if (!note || undoStack.length === 0 || note.isLocked) return;
     const previous = undoStack[undoStack.length - 1];
     const remaining = undoStack.slice(0, -1);
     setUndoStack(remaining);
@@ -610,7 +610,7 @@ export default function EditorArea({
   };
 
   const handleRedo = () => {
-    if (redoStack.length === 0 || note.isLocked) return;
+    if (!note || redoStack.length === 0 || note.isLocked) return;
     const next = redoStack[redoStack.length - 1];
     const remaining = redoStack.slice(0, -1);
     setRedoStack(remaining);

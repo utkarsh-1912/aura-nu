@@ -128,7 +128,7 @@ function ModelPill({ models, status, value, onChange }: { models: ModelOption[];
   const root = useRef<HTMLDivElement>(null);
   const close = React.useCallback(() => setOpen(false), []);
   useDismiss(open, close, root);
-  const current = value && models.find((m) => m.id === value);
+  const current = value ? models.find((m) => m.id === value) : undefined;
   const label = current ? current.id : "Default model";
   const disabled = status !== "ready" || models.length === 0;
   // Nothing to choose (still loading, or the server only has its default): keep the row clear.

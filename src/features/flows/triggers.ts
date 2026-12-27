@@ -149,7 +149,7 @@ export class TriggerEngine {
   constructor(opts: TriggerOptions) {
     this.o = {
       debounceMs: 2000, selfWriteWindowMs: 15_000, maxChain: 3, maxRunsPerMinute: 10, maxQueue: 20, maxMissedCount: 1000, calendarLateMs: 10 * 60_000,
-      now: Date.now, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (h) => clearTimeout(h as any), ...opts,
+      now: Date.now, setTimer: (f: () => void, ms: number) => setTimeout(f, ms), clearTimer: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>), ...opts,
     } as any;
   }
 
